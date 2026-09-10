@@ -39,3 +39,11 @@ next-env.d.ts
 
 # TypeScript build cache
 *.tsbuildinfo
+.genex/
+.env
+.env.*
+!.env.example
+
+# Static Genex export (source remains in hosted/)
+/dist-game/
+/dist-sites-backup/

@@ -11,11 +11,16 @@
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint app lib tests",
     "format": "oxfmt",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "build:game": "vite build --config vite.game.config.ts",
+    "stage:game": "npm run build:game && node scripts/prepare-genex.mjs",
+    "preview:game": "npm run stage:game && genex preview --no-build"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
     "@dimforge/rapier3d-compat": "^0.19.0",
+    "@genex-ai/embed-sdk": "^0.21.1",
+    "@genex-ai/multiplayer": "^0.16.0",
     "@shadcn/react": "0.3.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -39,6 +44,7 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.37.1",
     "@cloudflare/workers-types": "4.20260515.1",
+    "@genex-ai/cli-demo": "^1.30.0-dev.645",
     "@openai/sites-vite-plugin": "0.2.0",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
@@ -56,5 +62,15 @@
     "vite": "8.0.13",
     "wrangler": "4.92.0"
   },
-  "type": "module"
+  "type": "module",
+  "genex": {
+    "matchmaking": {
+      "preset": "open",
+      "config": {
+        "maxPlayers": 2,
+        "minPlayers": 2,
+        "fill": 1
+      }
+    }
+  }
 }
