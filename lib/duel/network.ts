@@ -39,6 +39,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
   const hitJournal: { id: number; hit: ReturnType<typeof hitToWire> }[] = [];
   let hitSequence = 0, seenHit = 0;
   let soloSince: number | null = null, lastSearchTick = 0, hadHumanRound = false;
+  let queueSoloSince: number | null = null, lastQueueAt = 0;
   const clock = hooks.now ?? (() => performance.now());
   const reportedRounds = new Set<string>();
   const published = new Map<string, { json: string; at: number }>();
@@ -126,7 +127,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
     if (now - lastPublishAt >= 48) { publish(); reportResult(); }
   }
   function bind(next: Room | null) {
-    soloSince = null;
+    soloSince = queueSoloSince = null;
     stopRoom.forEach(stop => stop()); stopRoom = []; room = next; roundCache = undefined; roomOpen = undefined; hostReady = false; claiming = false; lease = ''; epoch = ''; transport = true;
     if (!room) return;
     sendProfile(); lastProfileAt = performance.now();
@@ -211,7 +212,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
     get status() { return info; },
     async join() {
       if (active || disposed) return;
-      hadHumanRound = false; soloSince = null; lastSearchTick = clock();
+      hadHumanRound = false; soloSince = queueSoloSince = null; lastQueueAt = 0; lastSearchTick = clock();
       active = true; const attempt = ++generation; choice = { weapon: sim.options.playerWeapon, skin: safeSkin(sim.options.playerWeapon, sim.options.playerSkin) ?? null, arena: sim.options.arena, ready: true, focused: focused() };
       sim.online = true; sim.practice = false; sim.clearInput(); setInfo({ ...OFFLINE_STATUS, mode: 'connecting', label: 'Connecting to the arena…' });
       if (sim.phase !== 'ready') hooks.reset({ ledgeDrill: false });
@@ -228,7 +229,22 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
         }
         if (!active || disposed || attempt !== generation) { match.cancel(); return; }
         matchmaking = match;
-        stopQueue.push(match.on('error', value => { error = value instanceof Error ? value.message : 'Could not find a duel. Leave and try again.'; }));
+        stopQueue.push(match.on('error', value => { queueSoloSince = null; error = value instanceof Error ? value.message : 'Could not find a duel. Leave and try again.'; }),
+          match.on('searching', () => { queueSoloSince = null; lastQueueAt = 0; }),
+          match.on('queue', value => {
+            if (!active || disposed || attempt !== generation || match.session || hadHumanRound || error) return;
+            const message = value as { position?: unknown; size?: unknown } | undefined;
+            const now = clock();
+            const alone = message?.position === 1 && message.size === 1 && focused() && (hooks.canStartBot?.() ?? true);
+            if (!alone || now - lastQueueAt > 2500) queueSoloSince = null;
+            lastQueueAt = now;
+            if (!alone) return;
+            queueSoloSince ??= now;
+            // Public matchmaking has NO session until two people are paired.
+            // Decide only on a fresh server queue report (sent after reservations),
+            // so a stalled connection or an in-flight human seat cannot time out.
+            if (now - queueSoloSince >= BOT_WAIT_MS) leave(true);
+          }));
         refresh();
       } catch (e) { if (attempt === generation) { error = e instanceof Error ? e.message : 'Could not connect.'; setInfo({ mode: 'error', label: error }); } }
     },

@@ -121,3 +121,31 @@ await test('cancelling or disposing during an asynchronous join cancels the stal
   assert.equal(f.cancellations, 2); assert.equal(f.sim.phase, 'ready');
 });
 
+
+await test('public matchmaking waits without a session, then starts a bot on fresh solo queue reports', async t => {
+  const f = lobby(t); f.setSeated(false); await f.net.join();
+  for (let i = 0; i < 7; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  assert.equal(f.cancellations, 0);
+  f.emit('queue', { position: 1, size: 1 });
+  assert.equal(f.net.status.fallbackBot, true); assert.equal(f.sim.phase, 'fighting');
+  assert.equal(f.cancellations, 1); assert.deepEqual(f.results, []);
+});
+
+await test('silent public queues, multiple searchers and reconnecting queues cannot trigger bots', async t => {
+  const f = lobby(t); f.setSeated(false); await f.net.join();
+  f.emit('queue', { position: 1, size: 1 }); await f.advance(60_000);
+  assert.equal(f.cancellations, 0, 'a stale last report is not a live queue');
+  for (let i = 0; i < 10; i++) { f.emit('queue', { position: 1, size: 2 }); await f.advance(1000); }
+  assert.equal(f.cancellations, 0);
+  for (let i = 0; i < 5; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  f.emit('searching');
+  for (let i = 0; i < 4; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  assert.equal(f.cancellations, 0, 'rejoining restarts the full wait');
+});
+
+await test('a human session arriving at the public queue deadline wins over a stale queue report', async t => {
+  const f = lobby(t); f.setSeated(false); await f.net.join();
+  for (let i = 0; i < 7; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  f.addPeer(); f.setSeated(true); f.emit('queue', { position: 1, size: 1 }); await f.advance(500);
+  assert.equal(f.cancellations, 0); assert.equal(f.net.status.mode, 'countdown');
+});
