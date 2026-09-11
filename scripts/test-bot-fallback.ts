@@ -37,12 +37,13 @@ try {
   const soloMatch = await createPrivate<Profile>(options(0));
   const solo = client(soloMatch); clients.push(solo); await solo.net.join();
   await until(() => solo.net.status.botIn !== null, 'solo lobby seated'); const started = performance.now();
-  await delay(5000); assert.equal(solo.net.active, true); assert.equal(solo.sim.phase, 'ready');
+  await delay(BOT_WAIT_MS - 1500); assert.equal(solo.net.active, true); assert.equal(solo.sim.phase, 'ready');
   await until(() => solo.net.status.fallbackBot, 'solo fallback');
   assert.ok(performance.now() - started >= BOT_WAIT_MS - 100, 'wait the full window');
   assert.equal(solo.net.active, false); assert.equal(solo.sim.online, false); assert.equal(solo.sim.phase, 'fighting');
   assert.equal(solo.sim.options.playerWeapon, 'mace'); assert.deepEqual(solo.results, []);
-  console.log('PASS: isolated real lobby waits 7 seconds, leaves the relay, and starts the selected weapon against local AI.');
+  assert.match(solo.net.status.names[1], /^Player [1-9][0-9]$/);
+  console.log(`PASS: isolated real lobby waits ${BOT_WAIT_MS / 1000} seconds, leaves the relay, and starts the selected weapon against a named arena rival.`);
   solo.dispose(); clients.splice(clients.indexOf(solo), 1);
 
   const lobby = await createPrivate<Profile>(options(0));

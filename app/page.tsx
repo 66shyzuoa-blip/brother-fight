@@ -54,8 +54,6 @@ export default function Home() {
       instance = await createDuel(host.current, s => { if (!cancelled) setStatus(s); });
       if (cancelled) { instance.dispose(); return; }
       api.current = instance; setEngine(instance);
-      let seen = false; try { seen = !!localStorage.getItem(TUTORIAL_STORAGE_KEY); } catch { /* Private storage may be unavailable. */ }
-      if (!seen) instance.startTutorial();
       setReady(true);
     }).catch(e => { if (!cancelled) { console.error(e); setError('The arena could not start. Reload with WebGL enabled.'); } });
     return () => { cancelled = true; instance?.dispose(); api.current = null; };
@@ -101,7 +99,7 @@ export default function Home() {
         <div ref={host} className="game-canvas" />
         <header className="game-hud">
           {[0, 1].map(i => <div key={i} className={'ink-meter side-' + i + (online && status.network.localPlayer === 1 ? ' reversed' : '') + (status.stagger[i] > .25 ? ' is-hit' : '')}>
-            <div className="ink-meter-name"><span>{i === 0 ? 'You' : online ? status.network.names[i] : status.practice ? 'Practice partner' : status.network.fallbackBot ? 'Bot' : 'The challenger'}</span><span className="ink-hp">{status.hp[i]}</span></div>
+            <div className="ink-meter-name"><span>{i === 0 ? 'You' : online || status.network.fallbackBot ? status.network.names[i] : status.practice ? 'Practice partner' : 'The challenger'}</span><span className="ink-hp">{status.hp[i]}</span></div>
             <progress className="ink-health" aria-label={i === 0 ? 'Your health' : 'Opponent health'} value={status.hp[i]} max={100} />
             <progress className={'ink-stamina' + (status.stamina[i] < 25 ? ' exhausted' : '')} aria-label={i === 0 ? 'Your stamina' : 'Opponent stamina'} value={status.stamina[i]} max={100} />
             {status.phase === 'fighting' && !['Ready', 'Guarding', 'Striking', 'Recovering'].includes(status.states[i]) && <span className="ink-condition">{status.states[i]}</span>}
@@ -116,6 +114,7 @@ export default function Home() {
           <h1>Shall we duel?</h1>
           <div className="mode-buttons"><Button className="ink-primary" onClick={findMatch}><Users size={19}/>Online Match</Button><Button className="ink-secondary" onClick={begin}><Bot size={20}/>Play with a Bot</Button></div>
           <WeaponTiles equipped={loadoutId(status.options.playerWeapon, status.options.playerSkin)} shop={shop} select={id => { if (canEquip(id, shop.owned)) equipWeapon(id); else { setArmorySelection(id); openPanel('armory'); } }}/>
+          <button className="learn-to-fight" onClick={replayTraining}>Learn to Fight</button>
         </div>}
         {ready && online && status.phase !== 'finished' && ['connecting', 'queue', 'waiting', 'countdown', 'error'].includes(status.network.mode) && !menuOpen && <output className="online-invitation bout-dock">
           <div className="dock-copy"><h1>{status.network.mode === 'countdown' ? 'Duel in ' + status.network.countdown : status.network.mode === 'error' ? 'Connection interrupted' : 'Finding a challenger…'}{status.network.mode !== 'error' && status.network.mode !== 'countdown' && <small>{Math.min(2, status.network.players)} / 2</small>}</h1>
@@ -130,7 +129,7 @@ export default function Home() {
         </div>}
         {!tutorial && status.phase === 'fighting' && !menuOpen && contextualHint && <output className="game-context">{touch ? contextualHint.replace('Hold E', 'Hold Interact').replace(' · G to let go', '').replace('E — pick up', 'Interact — pick up').replace('E to pick it up', 'Interact to pick it up').replace('G to drop · E to take', 'Drop, then Interact to take').replace('C — chop down at the gripping hand', 'Swing down at the gripping hand').replace('right-drag to change', 'drag the guard pad to change').replace('Q to return', 'Menu to return') : contextualHint}</output>}
         <footer className="game-footer">
-          <div className="footer-tools"><button className="game-control-hint" onClick={() => openPanel('controls')} aria-label="Show all controls"><CircleHelp size={17} /><span><b>WASD</b> move <i>·</i> <b>Mouse</b> swing & guard</span></button>{ready && !tutorial && !online && <button className="yard-shortcut" onClick={replayTraining} aria-label="Replay training">Practice yard <ArrowUpRight size={14}/></button>}</div>
+          <div className="footer-tools"><button className="game-control-hint" onClick={() => openPanel('controls')} aria-label="Show all controls"><CircleHelp size={17} /><span><b>WASD</b> move <i>·</i> <b>Mouse</b> swing & guard</span></button>{ready && !tutorial && !online && status.phase !== 'ready' && <button className="yard-shortcut" onClick={replayTraining} aria-label="Replay training">Practice yard <ArrowUpRight size={14}/></button>}</div>
           <div className="game-menu-links">
             {!tutorial && status.phase === 'fighting' && !status.pointerLocked && !menuOpen && <button className="mouse-hint" onClick={() => api.current?.captureMouse()}>Click to control</button>}
             <button className="game-menu-button" disabled={!ready} onClick={() => openPanel('menu')} aria-label="Open game menu"><Settings2 size={18}/><span>Menu</span><kbd>Esc</kbd></button>

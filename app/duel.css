@@ -366,6 +366,8 @@ body:has(.game-shell) [data-genex-guest-popover] > div > button { background: tr
 .menu-rail .ink-crown { transform: rotate(-7deg); }
 .mode-choice { width: 374px; }
 .mode-choice .mode-buttons { width: 100%; }
+.learn-to-fight { align-self: center; min-height: 44px; padding: 8px 10px; margin-top: 6px; border: 0; background: none; color: var(--pencil); font: 400 18px var(--hand); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; cursor: pointer; }
+.learn-to-fight:hover, .learn-to-fight:focus-visible { color: #a1302e; }
 .weapon-tiles { border: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; position: relative; width: 100%; margin-top: 25px; pointer-events: auto; text-shadow: none; }
 .weapon-tiles > canvas { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .weapon-tile { display: block; position: relative; min-width: 0; color: #6d6559; cursor: pointer; text-align: center; }

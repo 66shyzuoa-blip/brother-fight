@@ -3,6 +3,7 @@ import { STEP, type DuelSimulation, type DuelOptions, type DuelHit } from './phy
 import { SNAPSHOT_IDS, fighterSnapshot, weaponSnapshot, applyFighterSnapshot, applyWeaponSnapshot, packInput, validInput, hitToWire, hitFromWire, type Action, type WireState } from './net-state';
 import { safeSkin, type WeaponKind, type WeaponSkin } from './weapons';
 import type { OnlineResult } from './records';
+import { randomRivalName } from './arena-rivals';
 
 export type Profile = { weapon: WeaponKind; skin?: WeaponSkin | null; arena: 'yard' | 'bridge'; ready: boolean; focused: boolean };
 type Room = Session<Profile>;
@@ -11,7 +12,7 @@ import { OFFLINE_STATUS, type NetworkStatus } from './network-status';
 export { OFFLINE_STATUS, type NetworkStatus } from './network-status';
 const weaponKinds = new Set(['sword', 'mace', 'greatsword']);
 const safeWeapon = (value: unknown): WeaponKind => weaponKinds.has(String(value)) ? value as WeaponKind : 'sword';
-export const BOT_WAIT_MS = 7_000;
+export const BOT_WAIT_MS = 5_000;
 
 /**
  * Net model: matchmake/open, two seats, host-authoritative contested Rapier world.
@@ -202,7 +203,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
     stopQueue.forEach(stop => stop()); stopQueue = []; pendingActions = []; error = '';
   }
   function leave(fallbackBot = false) {
-    detach(); sim.online = false; sim.localPlayerId = 0; info = { ...OFFLINE_STATUS, fallbackBot };
+    detach(); sim.online = false; sim.localPlayerId = 0; info = { ...OFFLINE_STATUS, fallbackBot, names: ['You', fallbackBot ? randomRivalName() : OFFLINE_STATUS.names[1]] };
     hooks.reset({ ledgeDrill: false, playerWeapon: choice?.weapon ?? sim.options.playerWeapon, playerSkin: choice?.skin ?? null });
     if (fallbackBot) sim.start();
     hooks.changed();

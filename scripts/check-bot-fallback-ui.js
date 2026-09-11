@@ -22,7 +22,7 @@ async (page) => {
     await p.locator('.online-invitation').waitFor({ timeout: 15000 });
   };
   const waitForBot = async p => {
-    await p.waitForFunction(() => document.querySelector('.ink-meter.side-1 .ink-meter-name span')?.textContent === 'Bot', null, { timeout: 25000 });
+    await p.waitForFunction(() => /^Player [1-9][0-9]$/.test(document.querySelector('.ink-meter.side-1 .ink-meter-name span')?.textContent ?? ''), null, { timeout: 25000 });
     if (!isolated || await p.locator('.online-invitation').count()) throw new Error('Bot transition did not leave the isolated queue');
     if (await p.getByRole('button', { name: 'Keep waiting', exact: true }).count()) throw new Error('Unwanted waiting control');
   };

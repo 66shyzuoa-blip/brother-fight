@@ -1,9 +1,10 @@
 import { getLeaderboard, loadPlayerState, savePlayerState, submitScore, waitForPlayer } from '@genex-ai/embed-sdk';
 import { bootIdentity } from './embed';
+import type { StandingRow } from './arena-rivals';
 import { addResult, persistResult, readRecord, scoreRecord, recordCacheKey, RECORD_BOARD, type DuelRecord, type OnlineResult } from './records';
 
 type Cache = { record: DuelRecord; pending: OnlineResult[] };
-export type Standings = { items: { rank: number; userId: string; name: string; wins: number; losses: number }[]; mine: DuelRecord; userId: string; guest: boolean; pending: boolean };
+export type Standings = { items: StandingRow[]; mine: DuelRecord; userId: string; guest: boolean; pending: boolean };
 const caches = new Map<string, Cache>();
 let serial: Promise<unknown> = Promise.resolve();
 function cacheFor(userId: string): Cache {

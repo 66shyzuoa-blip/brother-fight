@@ -55,7 +55,10 @@ await test('an empty seated lobby waits, then leaves matchmaking and starts real
   assert.equal(f.net.status.mode, 'offline'); assert.equal(f.net.status.botIn, null);
   assert.equal(f.sim.online, false); assert.equal(f.sim.localPlayerId, 0); assert.equal(f.sim.phase, 'fighting');
   assert.equal(f.sim.options.playerWeapon, 'mace');
+  const rivalName = f.net.status.names[1];
+  assert.match(rivalName, /^Player [1-9][0-9]$/);
   for (let i = 0; i < 120; i++) f.sim.step();
+  f.net.render(); assert.equal(f.net.status.names[1], rivalName, 'the name stays fixed throughout the duel');
   assert.ok(f.sim.fighters[1].aiTime > 0, 'the existing AI actually runs');
   f.sim.phase = 'finished'; f.sim.winner = 0; f.sim.endedAt = f.sim.time;
   await f.advance(30_000); f.net.render(); assert.deepEqual(f.results, []);
@@ -124,7 +127,8 @@ await test('cancelling or disposing during an asynchronous join cancels the stal
 
 await test('public matchmaking waits without a session, then starts a bot on fresh solo queue reports', async t => {
   const f = lobby(t); f.setSeated(false); await f.net.join();
-  for (let i = 0; i < 7; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  assert.equal(BOT_WAIT_MS, 5000);
+  for (let i = 0; i < BOT_WAIT_MS / 1000; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
   assert.equal(f.cancellations, 0);
   f.emit('queue', { position: 1, size: 1 });
   assert.equal(f.net.status.fallbackBot, true); assert.equal(f.sim.phase, 'fighting');
@@ -145,7 +149,7 @@ await test('silent public queues, multiple searchers and reconnecting queues can
 
 await test('a human session arriving at the public queue deadline wins over a stale queue report', async t => {
   const f = lobby(t); f.setSeated(false); await f.net.join();
-  for (let i = 0; i < 7; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
+  for (let i = 0; i < BOT_WAIT_MS / 1000; i++) { f.emit('queue', { position: 1, size: 1 }); await f.advance(1000); }
   f.addPeer(); f.setSeated(true); f.emit('queue', { position: 1, size: 1 }); await f.advance(500);
   assert.equal(f.cancellations, 0); assert.equal(f.net.status.mode, 'countdown');
 });
