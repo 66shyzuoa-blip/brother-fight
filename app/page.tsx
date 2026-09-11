@@ -82,7 +82,7 @@ export default function Home() {
   const replayTraining = () => { setPanel(null); api.current?.startTutorial(); };
   const findMatch = () => { setPanel(null); if (status.tutorial) exitTraining(true); api.current?.joinOnline(); };
   const playBot = () => { api.current?.leaveOnline(); begin(); };
-  const chooseOpponent = () => { setPanel(null); if (online) api.current?.leaveOnline(); else if (status.tutorial) exitTraining(false); else api.current?.reset(); };
+  const chooseOpponent = () => { setPanel(null); if (online || status.network.fallbackBot) api.current?.leaveOnline(); else if (status.tutorial) exitTraining(false); else api.current?.reset(); };
   const tutorial = status.tutorial;
   const lessonActive = tutorial && ['move', 'swing', 'hit', 'parry'].includes(tutorial.step);
   const playerState = status.states[0];
@@ -101,12 +101,12 @@ export default function Home() {
         <div ref={host} className="game-canvas" />
         <header className="game-hud">
           {[0, 1].map(i => <div key={i} className={'ink-meter side-' + i + (online && status.network.localPlayer === 1 ? ' reversed' : '') + (status.stagger[i] > .25 ? ' is-hit' : '')}>
-            <div className="ink-meter-name"><span>{i === 0 ? 'You' : online ? status.network.names[i] : status.practice ? 'Practice partner' : 'The challenger'}</span><span className="ink-hp">{status.hp[i]}</span></div>
+            <div className="ink-meter-name"><span>{i === 0 ? 'You' : online ? status.network.names[i] : status.practice ? 'Practice partner' : status.network.fallbackBot ? 'Bot' : 'The challenger'}</span><span className="ink-hp">{status.hp[i]}</span></div>
             <progress className="ink-health" aria-label={i === 0 ? 'Your health' : 'Opponent health'} value={status.hp[i]} max={100} />
             <progress className={'ink-stamina' + (status.stamina[i] < 25 ? ' exhausted' : '')} aria-label={i === 0 ? 'Your stamina' : 'Opponent stamina'} value={status.stamina[i]} max={100} />
             {status.phase === 'fighting' && !['Ready', 'Guarding', 'Striking', 'Recovering'].includes(status.states[i]) && <span className="ink-condition">{status.states[i]}</span>}
           </div>)}
-          {(tutorial || status.phase === 'ready') && <div className="game-wordmark">{tutorial ? <span className="training-title">The Practice Yard</span> : <ArenaMark arena={status.options.arena}/>}</div>}
+          {(tutorial || status.phase === 'ready') && <div className="game-wordmark">{tutorial ? <><span className="training-title">The Practice Yard</span>{ready && !menuOpen && tutorial.step !== 'complete' && <button className="tutorial-skip" onClick={() => exitTraining(false)}>Skip Tutorial</button>}</> : <ArenaMark arena={status.options.arena}/>}</div>}
         </header>
         {!ready && <div className="game-loading" role={error ? 'alert' : 'status'}><Swords size={28} /><p>{error || 'Setting the stage…'}</p>{error && <Button onClick={() => window.location.reload()}>Reload</Button>}</div>}
         {ready && tutorial && !menuOpen && <TutorialOverlay status={tutorial} touch={touch} findMatch={findMatch} menu={() => exitTraining(true)}/>}
@@ -125,7 +125,7 @@ export default function Home() {
           <div className="dock-copy"><h1>{status.winner === 0 ? 'Well struck.' : 'Down to the last line.'}</h1><p>{status.result || 'Bout complete'}</p>
           <p className="bout-tally">{status.hits} {status.hits === 1 ? 'hit' : 'hits'} · {status.blocks} {status.blocks === 1 ? 'clash' : 'clashes'} · {status.cuts} {status.cuts === 1 ? 'cut' : 'cuts'}</p>
           {online && status.network.mode !== 'playing' && <p>{status.network.label}</p>}</div>
-          <div className="dock-actions"><Button className="dock-button dock-primary" disabled={online && (status.network.mode !== 'playing' || status.network.label.startsWith('Rematch requested'))} onClick={restart}><RotateCcw size={16} />{online ? status.network.label.startsWith('Rematch requested') ? 'Waiting for rival…' : 'Request rematch' : 'One more round'}</Button>
+          <div className="dock-actions"><Button className="dock-button dock-primary" disabled={online && (status.network.mode !== 'playing' || status.network.label.startsWith('Rematch requested'))} onClick={status.network.fallbackBot ? findMatch : restart}>{status.network.fallbackBot ? <Users size={16}/> : <RotateCcw size={16} />}{status.network.fallbackBot ? 'Online Match' : online ? status.network.label.startsWith('Rematch requested') ? 'Waiting for rival…' : 'Request rematch' : 'One more round'}</Button>
           <div className="dock-links">{online && <button aria-label="Leaderboard" onClick={() => openPanel('leaderboard')}><InkCrown/></button>}<button className="dock-link" onClick={chooseOpponent}>Back to menu</button></div></div>
         </div>}
         {!tutorial && status.phase === 'fighting' && !menuOpen && contextualHint && <output className="game-context">{touch ? contextualHint.replace('Hold E', 'Hold Interact').replace(' · G to let go', '').replace('E — pick up', 'Interact — pick up').replace('E to pick it up', 'Interact to pick it up').replace('G to drop · E to take', 'Drop, then Interact to take').replace('C — chop down at the gripping hand', 'Swing down at the gripping hand').replace('right-drag to change', 'drag the guard pad to change').replace('Q to return', 'Menu to return') : contextualHint}</output>}

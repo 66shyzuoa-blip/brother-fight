@@ -166,6 +166,7 @@ export async function createDuel(host: HTMLElement, onStatus: (status: DuelStatu
     presentHit(hit); network?.hit(hit);
   };
   network = createDuelNetwork(sim, { reset: options => reset(options, true), hit: presentHit, changed: status,
+    canStartBot: () => !paused && !suspended && !contextLost,
     finished: result => { void import('./standings').then(s => s.recordOnlineResult(result)).catch(() => { /* The pending result is retained and retried from the leaderboard. */ }); },
   });
   const pendingSteer = new T.Vector2();

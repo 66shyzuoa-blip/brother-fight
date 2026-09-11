@@ -11,6 +11,7 @@ import { OFFLINE_STATUS, type NetworkStatus } from './network-status';
 export { OFFLINE_STATUS, type NetworkStatus } from './network-status';
 const weaponKinds = new Set(['sword', 'mace', 'greatsword']);
 const safeWeapon = (value: unknown): WeaponKind => weaponKinds.has(String(value)) ? value as WeaponKind : 'sword';
+export const BOT_WAIT_MS = 7_000;
 
 /**
  * Net model: matchmake/open, two seats, host-authoritative contested Rapier world.
@@ -26,6 +27,8 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
   finished?(result: OnlineResult): void;
   join?: () => Promise<Matchmaking<Profile>>;
   focused?: () => boolean;
+  canStartBot?: () => boolean;
+  now?: () => number;
 }) {
   let info = { ...OFFLINE_STATUS }, matchmaking: Matchmaking<Profile> | null = null, room: Room | null = null;
   let roundCache: Round | undefined, roomOpen: boolean | undefined;
@@ -35,6 +38,8 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
   const sequences = new Map<string, number>(), heardAt = new Map<string, number>();
   const hitJournal: { id: number; hit: ReturnType<typeof hitToWire> }[] = [];
   let hitSequence = 0, seenHit = 0;
+  let soloSince: number | null = null, lastSearchTick = 0, hadHumanRound = false;
+  const clock = hooks.now ?? (() => performance.now());
   const reportedRounds = new Set<string>();
   const published = new Map<string, { json: string; at: number }>();
   const focused = hooks.focused ?? (() => typeof document === 'undefined' || !document.hidden);
@@ -68,6 +73,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
   }
   function startRound(roster: string[]) {
     if (!room?.isHost || !hostReady || roster.length !== 2) return;
+    hadHumanRound = true;
     const old = currentRound();
     const arena = old?.options.arena ?? (choice.arena === 'yard' ? 'yard' : 'bridge');
     const round: Round = { epoch: `${room.id}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`, owner: room.id, roster,
@@ -120,6 +126,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
     if (now - lastPublishAt >= 48) { publish(); reportResult(); }
   }
   function bind(next: Room | null) {
+    soloSince = null;
     stopRoom.forEach(stop => stop()); stopRoom = []; room = next; roundCache = undefined; roomOpen = undefined; hostReady = false; claiming = false; lease = ''; epoch = ''; transport = true;
     if (!room) return;
     sendProfile(); lastProfileAt = performance.now();
@@ -133,8 +140,8 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
   function refresh() {
     if (!active || disposed) return;
     if (matchmaking?.session !== room) bind(matchmaking?.session ?? null);
-    if (error) { setInfo({ mode: 'error', label: error }); return; }
-    if (!room) { if (matchmaking) setInfo({ mode: 'queue', label: 'Finding a challenger…', players: 1 }); return; }
+    if (error) { soloSince = null; setInfo({ mode: 'error', label: error, botIn: null }); return; }
+    if (!room) { soloSince = null; if (matchmaking) setInfo({ mode: 'queue', label: 'Finding a challenger…', players: 1, botIn: null }); return; }
     const now = performance.now();
     if (now - lastProfileAt > 450) { sendProfile(); lastProfileAt = now; }
     if (room.isHost) {
@@ -152,6 +159,24 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
       }
     }
     const round = currentRound();
+    if (round?.roster.includes(room.id)) hadHumanRound = true;
+    // Only a healthy, actually seated solo lobby can time out. Count ALL seats,
+    // including a peer still loading or reconnecting, before considering the bot.
+    // This runs after human-round setup, so an arrival on the deadline wins.
+    const searchNow = clock();
+    const solo = !hadHumanRound && !round && hostReady && room.isHost && transport && focused() && (hooks.canStartBot?.() ?? true)
+      && room.players.size === 1 && room.players.has(room.id) && room.activePlayers.has(room.id);
+    // Don't turn returning from a backgrounded/throttled tab into an instant fight.
+    if (!solo || searchNow - lastSearchTick > 1000) soloSince = null;
+    lastSearchTick = searchNow;
+    if (solo) soloSince ??= searchNow;
+    const botIn = soloSince === null ? null : Math.max(0, Math.ceil((BOT_WAIT_MS - (searchNow - soloSince)) / 1000));
+    if (botIn === 0) {
+      setOpen(false);
+      leave(true); // Cancel the SDK handle and listeners before starting local AI.
+      return;
+    }
+    setInfo({ botIn });
     if (round && round.roster.includes(room.id)) {
       const side = round.roster.indexOf(room.id); sim.localPlayerId = side;
       if (!room.isHost && epoch !== round.epoch) {
@@ -175,13 +200,21 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
     active = false; generation++; matchmaking?.cancel(); matchmaking = null; bind(null);
     stopQueue.forEach(stop => stop()); stopQueue = []; pendingActions = []; error = '';
   }
+  function leave(fallbackBot = false) {
+    detach(); sim.online = false; sim.localPlayerId = 0; info = { ...OFFLINE_STATUS, fallbackBot };
+    hooks.reset({ ledgeDrill: false, playerWeapon: choice?.weapon ?? sim.options.playerWeapon, playerSkin: choice?.skin ?? null });
+    if (fallbackBot) sim.start();
+    hooks.changed();
+  }
   return {
     get active() { return active; },
     get status() { return info; },
     async join() {
       if (active || disposed) return;
+      hadHumanRound = false; soloSince = null; lastSearchTick = clock();
       active = true; const attempt = ++generation; choice = { weapon: sim.options.playerWeapon, skin: safeSkin(sim.options.playerWeapon, sim.options.playerSkin) ?? null, arena: sim.options.arena, ready: true, focused: focused() };
       sim.online = true; sim.practice = false; sim.clearInput(); setInfo({ ...OFFLINE_STATUS, mode: 'connecting', label: 'Connecting to the arena…' });
+      if (sim.phase !== 'ready') hooks.reset({ ledgeDrill: false });
       try {
         let match: Matchmaking<Profile>;
         if (hooks.join) match = await hooks.join();
@@ -213,7 +246,7 @@ export function createDuelNetwork(sim: DuelSimulation, hooks: {
       }
       for (const event of (weapon.stateRaw.impacts ?? []) as typeof hitJournal) if (event.id > seenHit) { seenHit = event.id; hooks.hit(hitFromWire(event.hit)); }
     },
-    leave() { detach(); sim.online = false; sim.localPlayerId = 0; info = { ...OFFLINE_STATUS }; hooks.reset({ ledgeDrill: false, playerWeapon: choice?.weapon ?? sim.options.playerWeapon, playerSkin: choice?.skin ?? null }); hooks.changed(); },
+    leave() { leave(); },
     dispose() { disposed = true; clearInterval(timer); detach(); },
   };
 }

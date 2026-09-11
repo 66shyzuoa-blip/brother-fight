@@ -212,6 +212,8 @@ body:has(.game-shell) [data-genex-guest-popover] > div > button { background: tr
 /* In-world lessons: one gesture beside the fighter, no instruction sheet. */
 .is-training .game-wordmark .training-title { font-size: 26px; color: var(--pencil); }
 .is-training .game-control-hint { visibility: hidden; }
+.tutorial-skip { display: inline-block; pointer-events: auto; min-height: 44px; padding: 7px 8px; border: 0; background: none; font: 400 16px var(--hand); color: var(--pencil); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.tutorial-skip:hover, .tutorial-skip:focus-visible { color: #a1302e; }
 .tutorial-cue { position: absolute; z-index: 4; left: var(--cue-x, 70%); top: var(--cue-y, 30%); transform: translate(-50%, -50%); width: 184px; text-align: center; pointer-events: none; color: #a52e31; text-shadow: 0 0 7px #efeeeb, 0 0 14px #efeeeb; }
 .tutorial-cue h1 { font: 400 24px/1.15 var(--hand); margin: -5px 0 0; }
 .lesson-gesture { display: block; width: 180px; height: 142px; overflow: visible; color: #a83233; filter: drop-shadow(0 0 3px #efeeeb); }
