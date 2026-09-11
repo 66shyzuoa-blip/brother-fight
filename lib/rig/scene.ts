@@ -1,15 +1,20 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RigSimulation, STEP, initPhysics, type TargetName, type PoseName } from './physics';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { RigSimulation, STEP, initPhysics, type TargetName, type PoseName, type CatchPhase } from './physics';
 import { vec } from './ik';
+import { handPaths } from './hand';
 
 export type Mode = 'throw' | 'pose' | 'view';
-export type PlaygroundStatus = { hits: number; balls: number; message: string };
+export type PlaygroundStatus = { hits: number; balls: number; message: string; catchPhase: CatchPhase };
 export type PlaygroundAPI = {
   setMode(mode: Mode): void; setPose(pose: PoseName): void;
   setStrength(strength: number): void; setPower(power: number): void;
   setSlow(slow: boolean): void; setPaused(paused: boolean): void;
   setRagdoll(ragdoll: boolean): void; hitArm(): void; dropBalls(): void;
+  catchPass(): void; throwHeld(): void;
   reset(): void; dispose(): void;
 };
 
@@ -34,12 +39,15 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
   sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: .5, far: 20 });
   sun.shadow.normalBias = .025; sun.shadow.bias = -.0002;
   const fill = new T.DirectionalLight('#bdd8ff', 1.5); fill.position.set(4, 3, -4); scene.add(hemi, sun, fill);
-  const red = new T.MeshStandardMaterial({ color: '#d5332e', roughness: .48 });
-  const jointMat = new T.MeshStandardMaterial({ color: '#e3443d', roughness: .3 });
-  const ink = new T.MeshStandardMaterial({ color: '#252b34', roughness: .6 });
+  // Match the head's .012-wide silhouette with flat strokes throughout the rig.
+  // Line2 preserves a round, unlit mark while its path moves through 3D space.
+  const strokeColor = '#d9252b';
+  // Use the late render queue even for opaque ink, so the translucent court grid
+  // is already drawn. Coverage handles antialiasing without alpha blending.
+  const strokeMat = new LineMaterial({ color: strokeColor, linewidth: .012, worldUnits: true, alphaToCoverage: true, toneMapped: false, depthWrite: false, transparent: true, blending: T.NoBlending });
   const face = new T.MeshStandardMaterial({ color: '#fffaf0', roughness: .9 });
   const faceInk = new T.MeshBasicMaterial({ color: '#37312b' });
-  const outline = new T.MeshBasicMaterial({ color: '#b52a27', side: T.BackSide });
+  const outline = new T.MeshBasicMaterial({ color: strokeColor, side: T.BackSide, toneMapped: false });
   const ballMat = new T.MeshStandardMaterial({ color: '#e57528', roughness: .8 });
   const seamMat = new T.MeshStandardMaterial({ color: '#703915', roughness: 1 });
   const handleMat = new T.MeshBasicMaterial({ color: '#3076ef', transparent: true, opacity: .8, depthTest: false });
@@ -53,6 +61,19 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
     const mesh = new T.Mesh(cylinderGeo, material); mesh.position.copy(a).add(b).multiplyScalar(.5); mesh.scale.set(radius, a.distanceTo(b), radius);
     mesh.quaternion.setFromUnitVectors(vec([0, 1, 0]), b.clone().sub(a).normalize()); mesh.castShadow = true; parent.add(mesh);
     sphere(parent, radius, material, a); sphere(parent, radius, material, b);
+  }
+  function stroke(parent: T.Object3D, points: number[][]) {
+    const geometry = new LineGeometry().setPositions(points.flat()); resources.push(geometry);
+    const line = new Line2(geometry, strokeMat);
+    // Draw ink after solid objects, testing their depth but not fighting adjacent
+    // ink caps for depth. This removes the pale rings at polyline joins.
+    line.renderOrder = 1; parent.add(line); return line;
+  }
+  const handDrawings = new Map<'left' | 'right', { lines: Line2[]; curl: number }>();
+  function drawHand(parent: T.Object3D, side: 'left' | 'right') {
+    const paths = handPaths(0, side);
+    stroke(parent, paths.stem.map(p => p.toArray()));
+    handDrawings.set(side, { lines: paths.fingers.map(points => stroke(parent, points.map(p => p.toArray()))), curl: 0 });
   }
   const floor = new T.Mesh(new T.PlaneGeometry(80, 80), new T.MeshStandardMaterial({ color: '#eef1f5', roughness: .94 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor); resources.push(floor.geometry);
@@ -79,19 +100,17 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
         capsule(group, vec([sign * .042, .077, .207]), vec([sign * .112, .084, .185]), .009, faceInk);
       }
       capsule(group, vec([-.028, -.071, .212]), vec([.026, -.064, .214]), .007, faceInk);
-      const geo = new T.TorusGeometry(.189, .017, 10, 48); resources.push(geo);
-      const band = new T.Mesh(geo, red); band.rotation.x = Math.PI / 2; band.position.y = .121; group.add(band);
-      capsule(group, vec([-.075, .13, -.18]), vec([-.12, .02, -.27]), .019, red);
+      stroke(group, Array.from({ length: 65 }, (_, i) => { const a = i / 64 * Math.PI * 2; return [Math.cos(a) * .191, .121, Math.sin(a) * .191]; }));
+      stroke(group, [[-.075, .13, -.18], [-.094, .075, -.24], [-.12, .02, -.27]]);
+    } else if (part.shape === 'hand') {
+      drawHand(group, part.name.startsWith('left') ? 'left' : 'right');
     } else if (part.shape === 'foot') {
-      capsule(group, vec([0, 0, -.075]), vec([0, 0, .1]), .069, ink);
-      capsule(group, vec([0, .016, -.055]), vec([0, .016, .1]), .06, red);
+      stroke(group, [[0, 0, -.08], [0, -.054, -.08], [0, -.06, -.035], [0, -.06, .12]]);
     } else {
-      capsule(group, vec([0, -part.length / 2 + .015, 0]), vec([0, part.length / 2 - .015, 0]), part.radius, part.name === 'pelvis' ? ink : red);
-      if (part.name.includes('forearm')) sphere(group, .079, jointMat, vec([0, part.length / 2, 0]));
-      if (part.name.includes('upper arm') || part.name.includes('thigh')) sphere(group, part.radius * 1.15, jointMat, vec([0, part.length / 2, 0]));
+      stroke(group, [[0, -part.length / 2, 0], [0, part.length / 2, 0]]);
       if (part.name === 'chest') {
-        capsule(group, vec([-.21, part.length / 2, 0]), vec([.21, part.length / 2, 0]), .048, red);
-        capsule(group, vec([0, part.length / 2, 0]), vec([0, part.length / 2 + .11, 0]), .041, red);
+        stroke(group, [[-.21, part.length / 2, 0], [.21, part.length / 2, 0]]);
+        stroke(group, [[0, part.length / 2, 0], [0, part.length / 2 + .11, 0]]);
       }
     }
     pickables.push(group);
@@ -112,13 +131,21 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
   const impactGeo = new T.TorusGeometry(.13, .009, 6, 24); resources.push(impactGeo);
   let mode: Mode = 'throw', power = 11, slow = false, paused = false, disposed = false;
   let lastMessage = 'Click the character to throw a ball.', statusClock = 0, frameId = 0;
-  const status = () => onStatus({ hits: sim.hits, balls: sim.balls.length, message: lastMessage });
+  const catchMessages: Record<CatchPhase, string> = {
+    idle: '', reaching: 'Reaching · opening the hand for a pass.', incoming: 'Catch · watch for contact with the palm.',
+    holding: 'Holding · fingers closed. Move the hand in Pose, or throw the ball.', windup: 'Throw · drawing the arm back.',
+    throwing: 'Throw · opening the fingers and releasing.', released: 'Released · the ball is flying freely. Catch another pass to repeat.',
+    missed: 'Missed the pass. Try again with firmer muscles or a fresh reset.',
+  };
+  const status = () => onStatus({ hits: sim.hits, balls: sim.balls.length, catchPhase: sim.catchPhase, message: catchMessages[sim.catchPhase] || lastMessage });
   sim.onHit = hit => {
     lastMessage = `Impact · ${hit.name}`; status();
     const material = new T.MeshBasicMaterial({ color: '#f08a39', transparent: true, depthTest: false });
     const mesh = new T.Mesh(impactGeo, material); mesh.position.copy(hit.position); mesh.renderOrder = 25; scene.add(mesh); impacts.push({ mesh, life: .4 });
   };
   const raycaster = new T.Raycaster(), pointer = new T.Vector2(), dragPlane = new T.Plane();
+  // Keep thin strokes easy to aim at without making the drawing heavier.
+  Object.assign(raycaster.params, { Line2: { threshold: .065 } });
   let dragging: TargetName | null = null, startPointer: { x: number; y: number } | null = null;
   function ray(event: PointerEvent) {
     const rect = renderer.domElement.getBoundingClientRect(); pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1); raycaster.setFromCamera(pointer, camera);
@@ -159,7 +186,12 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
   const contextLoss = (event: Event) => { event.preventDefault(); paused = true; lastMessage = 'The 3D view stopped. Reload the page to restart.'; status(); };
   renderer.domElement.addEventListener('webglcontextlost', contextLoss);
   function render() {
-    for (const [name, mesh] of meshes) { const body = sim.parts.get(name)!.body; mesh.position.copy(body.translation()); mesh.quaternion.copy(body.rotation()); }
+    for (const [name, mesh] of meshes) { const part = sim.parts.get(name)!; mesh.position.copy(part.body.translation()); mesh.quaternion.copy(part.body.rotation()).multiply(part.visualRotation); }
+    for (const [side, drawing] of handDrawings) {
+      if (Math.abs(drawing.curl - sim.fingerCurl[side]) < .00001) continue;
+      drawing.curl = sim.fingerCurl[side];
+      handPaths(drawing.curl, side).fingers.forEach((points, i) => drawing.lines[i].geometry.setPositions(points.flatMap(p => p.toArray())));
+    }
     for (const [id, mesh] of ballMeshes) if (!sim.balls.some(ball => ball.id === id)) { scene.remove(mesh); ballMeshes.delete(id); }
     for (const ball of sim.balls) {
       let mesh = ballMeshes.get(ball.id);
@@ -174,7 +206,7 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
       handle.visible = mode === 'pose' && !sim.ragdoll; handle.position.copy(sim.targets[name]); handle.quaternion.copy(camera.quaternion);
       const side = name.startsWith('left') ? 'left' : 'right';
       const part = sim.parts.get(`${side} ${name.endsWith('Hand') ? 'forearm' : 'foot'}`)!;
-      const end = name.endsWith('Hand') ? vec([0, part.length / 2, 0]).applyQuaternion(new T.Quaternion().copy(part.body.rotation())).add(vec(part.body.translation())) : vec(part.body.translation());
+      const end = name.endsWith('Hand') ? sim.wristPoint(side) : vec(part.body.translation());
       const line = handleLines.get(name)!; line.visible = handle.visible; line.geometry.setFromPoints([end, sim.targets[name]]);
     }
     renderer.render(scene, camera);
@@ -212,7 +244,9 @@ export async function createPlayground(host: HTMLElement, onStatus: (status: Pla
     setPose(pose) { sim.setPose(pose); lastMessage = `${pose[0].toUpperCase()}${pose.slice(1)} pose`; status(); },
     setStrength(value) { sim.strength = value; }, setPower(value) { power = value; },
     setSlow(value) { slow = value; }, setPaused(value) { paused = value; accumulator = 0; },
-    setRagdoll(value) { sim.ragdoll = value; lastMessage = value ? 'Muscles released. Gravity takes over.' : 'Assisted balance is pulling the character back into its pose.'; status(); },
+    setRagdoll(value) { sim.ragdoll = value; if (value) sim.cancelCatch(); lastMessage = value ? 'Muscles released. Joint limits remain active.' : 'Assisted balance is pulling the character back into its pose.'; status(); },
+    catchPass() { if (!paused) { sim.startCatch(); status(); } },
+    throwHeld() { if (!paused) { sim.throwHeld(power * .7); status(); } },
     hitArm() { if (!paused) { sim.hitArm(); lastMessage = 'Incoming · right arm'; status(); } },
     dropBalls() { if (!paused) { for (let i = 0; i < 8; i++) sim.spawnBall(vec([(Math.random() - .5) * 2.8, 3 + Math.random() * 1.6, (Math.random() - .5) * 1.7])); status(); } },
     reset() { sim.reset(); seedBalls(); accumulator = 0; for (const effect of impacts) { scene.remove(effect.mesh); (effect.mesh.material as T.Material).dispose(); } impacts.length = 0; lastMessage = 'Fresh start. Aim for an arm.'; status(); },

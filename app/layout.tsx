@@ -13,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Stick Lab — Physics Playground',
-  description: 'A simple 3D stick character with inverse kinematics, responsive physical joints, and bouncing basketballs. Throw, pose, and experiment.',
+  title: 'Stick & Steel — The Splinter Pit',
+  icons: { icon: '/favicon.svg' },
+  description: 'A cartoon physics duel. Guide your blade, hold your guard, and find your opening. Includes the original Stick Lab rig playground.',
 };
 
 export default function RootLayout({

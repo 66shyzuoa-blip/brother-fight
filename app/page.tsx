@@ -1,85 +1,163 @@
 'use client';
 
+import './duel.css';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Circle, Crosshair, Hand, MoveUpRight, Orbit, Pause, Play, RotateCcw, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Play, RotateCcw, Swords, Settings2, CircleHelp, Users, Bot } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Slider } from '@/components/ui/slider';
-import { Switch } from '@/components/ui/switch';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import type { Mode, PlaygroundAPI, PlaygroundStatus } from '@/lib/rig/scene';
-import type { PoseName } from '@/lib/rig/physics';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { DuelAPI, DuelStatus } from '@/lib/duel/scene';
+import { WEAPONS, type WeaponKind } from '@/lib/duel/weapons';
+import { OFFLINE_STATUS } from '@/lib/duel/network-status';
+import { ARENAS, type ArenaKind } from '@/lib/duel/arena';
+import { TUTORIAL_STORAGE_KEY } from '@/lib/duel/tutorial';
+import { TutorialOverlay } from './tutorial-overlay';
+import { CombatControls } from './combat-controls';
+import { Leaderboard } from './leaderboard';
+import { Armory } from './armory';
+import { useArmoryShop } from './use-armory-shop';
+import { WeaponTiles } from './weapon-tiles';
+import { InkCrown } from './ink-crown';
+import { ArenaMark } from './arena-mark';
+import { canEquip, getLoadout, loadoutId, loadoutName, type LoadoutId } from '@/lib/duel/armory';
+
+const initial: DuelStatus = { tutorial: null, phase: 'ready', interaction: '', guardDirection: '', network: OFFLINE_STATUS, hp: [100, 100], stamina: [100, 100], stagger: [0, 0], hits: 0, blocks: 0, cuts: 0, states: ['Ready', 'Guarding'], result: '', resultReady: false, winner: null, message: 'Preparing the arena…', slow: false, paused: false, muted: false, practice: false, pointerLocked: false, options: { arena: 'bridge', playerWeapon: 'sword', rivalWeapon: 'sword', spares: true, ledgeDrill: false }, weapons: ['Arming sword · right hand', 'Arming sword · right hand'], grips: [100, 100], disarms: 0 };
+const controls = [
+  ['W A S D', 'Move & circle'], ['Left mouse + sweep', 'Guide your weapon'], ['Right mouse + drag', 'Aim your guard'],
+  ['Space / C', 'Slash / downward chop'], ['Shift', 'Lunge'], ['E / hold E', 'Pick up / stand · climb'], ['F', 'Shove'], ['G', 'Drop weapon · let go'],
+  ['Middle drag / wheel', 'Look around / zoom'], ['Esc', 'Menu & release mouse'], ['R', 'Rematch'], ['Q', 'Slow motion (solo)'],
+];
+
 
 export default function Home() {
-  const stage = useRef<HTMLDivElement>(null), api = useRef<PlaygroundAPI | null>(null);
+  const host = useRef<HTMLDivElement>(null), api = useRef<DuelAPI | null>(null);
+  const [engine, setEngine] = useState<DuelAPI | null>(null);
   const [ready, setReady] = useState(false), [error, setError] = useState('');
-  const [mode, setMode] = useState<Mode>('throw'), [pose, setPose] = useState<PoseName>('ready');
-  const [strength, setStrength] = useState(62), [power, setPower] = useState(11);
-  const [slow, setSlow] = useState(false), [paused, setPaused] = useState(false), [ragdoll, setRagdoll] = useState(false), [hint, setHint] = useState(true);
-  const [status, setStatus] = useState<PlaygroundStatus>({ hits: 0, balls: 3, message: 'Preparing the playground…' });
+  const [panel, setPanel] = useState<'menu' | 'controls' | 'leaderboard' | 'armory' | null>(null);
+  const [armorySelection, setArmorySelection] = useState<LoadoutId | undefined>();
+  const shop = useArmoryShop(), restoredLoadout = useRef(false);
+  const [status, setStatus] = useState<DuelStatus>(initial);
+  const [touch, setTouch] = useState(false);
+  const [sfxVolume, setSfxVolume] = useState(.8), [crowdVolume, setCrowdVolume] = useState(.55);
+  const online = status.network.mode !== 'offline', menuOpen = panel !== null || status.paused;
   useEffect(() => {
-    let cancelled = false, instance: PlaygroundAPI | undefined;
-    import('@/lib/rig/scene').then(async ({ createPlayground }) => {
-      if (cancelled || !stage.current) return;
-      instance = await createPlayground(stage.current, value => { if (!cancelled) setStatus(value); });
+    const media = window.matchMedia('(pointer: coarse)');
+    const update = () => setTouch(media.matches); update(); media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    let cancelled = false, instance: DuelAPI | undefined;
+    import('@/lib/duel/scene').then(async ({ createDuel }) => {
+      if (cancelled || !host.current) return;
+      instance = await createDuel(host.current, s => { if (!cancelled) setStatus(s); });
       if (cancelled) { instance.dispose(); return; }
-      api.current = instance; setReady(true);
-    }).catch(e => { if (!cancelled) { console.error(e); setError('The 3D playground could not start. Please reload in a browser with WebGL enabled.'); } });
+      api.current = instance; setEngine(instance);
+      let seen = false; try { seen = !!localStorage.getItem(TUTORIAL_STORAGE_KEY); } catch { /* Private storage may be unavailable. */ }
+      if (!seen) instance.startTutorial();
+      setReady(true);
+    }).catch(e => { if (!cancelled) { console.error(e); setError('The arena could not start. Reload with WebGL enabled.'); } });
     return () => { cancelled = true; instance?.dispose(); api.current = null; };
   }, []);
-  const reset = () => { api.current?.reset(); api.current?.setPaused(false); setRagdoll(false); setPose('ready'); setPaused(false); };
+  useEffect(() => {
+    if (!ready || shop.loading || status.tutorial || online || status.phase !== 'ready' || restoredLoadout.current) return;
+    restoredLoadout.current = true;
+    try { const choice = getLoadout(localStorage.getItem('stick-steel.loadout.v1') ?? 'sword'); if (canEquip(choice.id, shop.owned)) api.current?.configure({ playerWeapon: choice.kind, playerSkin: choice.skin }); } catch { /* A loadout remains selectable without storage. */ }
+  }, [ready, shop.loading, shop.owned, status.tutorial, status.phase, online]);
+  const equipWeapon = (id: LoadoutId) => {
+    if (online || status.tutorial || !canEquip(id, shop.owned)) return;
+    restoredLoadout.current = true; const choice = getLoadout(id);
+    api.current?.configure({ playerWeapon: choice.kind, playerSkin: choice.skin });
+    try { localStorage.setItem('stick-steel.loadout.v1', id); } catch { /* Selection still works for this session. */ }
+  };
+  const openPanel = (next: 'menu' | 'controls' | 'leaderboard' | 'armory') => { api.current?.setPaused(true); setPanel(next); };
+  const closePanel = () => { setPanel(null); api.current?.setPaused(false); };
+  const begin = () => { setPanel(null); api.current?.setPaused(false); api.current?.start(); };
+  const restart = () => { setPanel(null); api.current?.setPaused(false); api.current?.reset(); };
+  const exitTraining = (completed: boolean) => {
+    try { localStorage.setItem(TUTORIAL_STORAGE_KEY, completed ? 'complete' : 'skipped'); } catch { /* Training still works without persistence. */ }
+    api.current?.exitTutorial();
+  };
+  const replayTraining = () => { setPanel(null); api.current?.startTutorial(); };
+  const findMatch = () => { setPanel(null); if (status.tutorial) exitTraining(true); api.current?.joinOnline(); };
+  const playBot = () => { api.current?.leaveOnline(); begin(); };
+  const chooseOpponent = () => { setPanel(null); if (online) api.current?.leaveOnline(); else if (status.tutorial) exitTraining(false); else api.current?.reset(); };
+  const tutorial = status.tutorial;
+  const lessonActive = tutorial && ['move', 'swing', 'hit', 'parry'].includes(tutorial.step);
+  const playerState = status.states[0];
+  const contextualHint = playerState.includes('Falling') || playerState === 'Down' ? '' : playerState.includes('Holding the edge') ? 'Hold E to climb · G to let go'
+    : playerState.includes('Knocked down') ? 'Hold E to get back up'
+    : status.guardDirection ? status.guardDirection + ' guard · right-drag to change'
+    : status.states[1].includes('Holding the edge') ? 'C — chop down at the gripping hand'
+    : status.interaction ? status.interaction
+    : playerState.includes('Unarmed') || status.weapons[0] === 'Empty hands' ? 'Move closer to a weapon · E to pick it up'
+    : playerState.includes('Counter ready') ? 'An opening. Strike now!'
+    : status.slow ? 'Quarter speed · Q to return' : '';
+
   return (
-    <main className="lab-shell">
-      <header className="lab-header">
-        <Link className="wordmark" href="/" aria-label="Stick Lab home"><span className="brand-icon"><Orbit size={22} strokeWidth={1.7} /></span>STICK<span className="wordmark-light">LAB</span><span className="version">MVP 01</span></Link>
-        <div className="header-right"><span className="live-dot" />Physics playground<span className="header-divider" /><span className="header-note">Small rig. Real reactions.</span></div>
-      </header>
-      <div className="lab-workspace">
-        <aside className="control-panel">
-          <div className="panel-intro"><span className="eyebrow">YOUR TEST SUBJECT</span><h1>Make it move<span>.</span></h1><p>Throw a ball. Move a hand.<br />See how the whole body responds.</p></div>
-          <section className="control-section">
-            <div className="section-heading"><span>Interaction</span><span className="section-number">01</span></div>
-            <ToggleGroup className="mode-picker" value={[mode]} onValueChange={v => { if (v[0]) { const m = v[0] as Mode; setMode(m); api.current?.setMode(m); } }} disabled={!ready} aria-label="Interaction mode">
-              <ToggleGroupItem value="throw" aria-label="Throw balls"><Crosshair />Throw</ToggleGroupItem>
-              <ToggleGroupItem value="pose" aria-label="Move IK targets"><Hand />Pose</ToggleGroupItem>
-              <ToggleGroupItem value="view" aria-label="Orbit camera"><Orbit />View</ToggleGroupItem>
-            </ToggleGroup>
-            <p className="control-help">{mode === 'throw' ? 'Click anywhere on the character to launch a ball at that spot.' : mode === 'pose' ? 'Drag the blue rings to move hands and plant feet. Reach is limited by the limbs.' : 'Drag to rotate around the character. Scroll or pinch to move closer.'}</p>
-          </section>
-          <section className="control-section">
-            <div className="section-heading"><span>Starting pose</span><span className="section-number">02</span></div>
-            <ToggleGroup className="pose-picker" value={[pose]} onValueChange={v => { if (v[0]) { const p = v[0] as PoseName; setPose(p); api.current?.setPose(p); } }} disabled={!ready || ragdoll} aria-label="Starting pose">
-              <ToggleGroupItem value="ready">Ready</ToggleGroupItem><ToggleGroupItem value="guard">Guard</ToggleGroupItem><ToggleGroupItem value="reach">Reach</ToggleGroupItem>
-            </ToggleGroup>
-          </section>
-          <section className="control-section dynamics-section">
-            <div className="section-heading"><span>Feel & physics</span><span className="section-number">03</span></div>
-            <div className="range-label"><span id="strength-label">Muscle strength</span><output>{strength}%</output></div>
-            <Slider aria-labelledby="strength-label" value={[strength]} min={5} max={100} step={1} disabled={!ready || ragdoll} onValueChange={v => { const n = Array.isArray(v) ? v[0] : v; setStrength(n); api.current?.setStrength(n / 100); }} />
-            <div className="range-extremes"><span>Loose</span><span>Firm</span></div>
-            <div className="range-label power-label"><span id="power-label">Throw power</span><output>{power < 9 ? 'Gentle' : power > 14 ? 'Heavy' : 'Medium'}</output></div>
-            <Slider aria-labelledby="power-label" value={[power]} min={6} max={18} step={1} disabled={!ready} onValueChange={v => { const n = Array.isArray(v) ? v[0] : v; setPower(n); api.current?.setPower(n); }} />
-            <div className="switch-row"><label htmlFor="slow-motion">Slow motion<span>See every contact · ¼ speed</span></label><Switch aria-label="Slow motion" id="slow-motion" checked={slow} disabled={!ready} onCheckedChange={v => { setSlow(v); api.current?.setSlow(v); }} /></div>
-            <div className="switch-row"><label htmlFor="ragdoll">Ragdoll<span>Release all muscles & balance</span></label><Switch aria-label="Ragdoll" id="ragdoll" checked={ragdoll} disabled={!ready} onCheckedChange={v => { setRagdoll(v); api.current?.setRagdoll(v); }} /></div>
-          </section>
-          <div className="test-actions">
-            <Button className="impact-button" disabled={!ready || paused} onClick={() => api.current?.hitArm()}><Crosshair size={17} />Test arm impact<ArrowUpRight size={17} /></Button>
-            <Button className="rain-button" variant="outline" disabled={!ready || paused} onClick={() => api.current?.dropBalls()}><Circle size={15} />Drop a few balls</Button>
+    <main className={"game-shell" + (tutorial ? " is-training" : "") + (status.phase === 'ready' ? " is-idle" : "")}>
+      <section className="game-arena" aria-label="Dueling arena">
+        <div ref={host} className="game-canvas" />
+        <header className="game-hud">
+          {[0, 1].map(i => <div key={i} className={'ink-meter side-' + i + (online && status.network.localPlayer === 1 ? ' reversed' : '') + (status.stagger[i] > .25 ? ' is-hit' : '')}>
+            <div className="ink-meter-name"><span>{i === 0 ? 'You' : online ? status.network.names[i] : status.practice ? 'Practice partner' : 'The challenger'}</span><span className="ink-hp">{status.hp[i]}</span></div>
+            <progress className="ink-health" aria-label={i === 0 ? 'Your health' : 'Opponent health'} value={status.hp[i]} max={100} />
+            <progress className={'ink-stamina' + (status.stamina[i] < 25 ? ' exhausted' : '')} aria-label={i === 0 ? 'Your stamina' : 'Opponent stamina'} value={status.stamina[i]} max={100} />
+            {status.phase === 'fighting' && !['Ready', 'Guarding', 'Striking', 'Recovering'].includes(status.states[i]) && <span className="ink-condition">{status.states[i]}</span>}
+          </div>)}
+          {(tutorial || status.phase === 'ready') && <div className="game-wordmark">{tutorial ? <span className="training-title">The Practice Yard</span> : <ArenaMark arena={status.options.arena}/>}</div>}
+        </header>
+        {!ready && <div className="game-loading" role={error ? 'alert' : 'status'}><Swords size={28} /><p>{error || 'Setting the stage…'}</p>{error && <Button onClick={() => window.location.reload()}>Reload</Button>}</div>}
+        {ready && tutorial && !menuOpen && <TutorialOverlay status={tutorial} touch={touch} findMatch={findMatch} menu={() => exitTraining(true)}/>}
+        {ready && !tutorial && !menuOpen && status.phase === 'fighting' && <button className="battle-leaderboard" aria-label="Leaderboard" title="Leaderboard" onClick={() => openPanel('leaderboard')}><InkCrown/></button>}
+        {ready && !tutorial && !online && status.phase === 'ready' && !menuOpen && <div className="game-invitation mode-choice">
+          <nav className="menu-rail" aria-label="Arena menu"><button onClick={() => openPanel('leaderboard')}><InkCrown/><span>Leaderboard</span></button></nav>
+          <h1>Shall we duel?</h1>
+          <div className="mode-buttons"><Button className="ink-primary" onClick={findMatch}><Users size={19}/>Online Match</Button><Button className="ink-secondary" onClick={begin}><Bot size={20}/>Play with a Bot</Button></div>
+          <WeaponTiles equipped={loadoutId(status.options.playerWeapon, status.options.playerSkin)} shop={shop} select={id => { if (canEquip(id, shop.owned)) equipWeapon(id); else { setArmorySelection(id); openPanel('armory'); } }}/>
+        </div>}
+        {ready && online && status.phase !== 'finished' && ['connecting', 'queue', 'waiting', 'countdown', 'error'].includes(status.network.mode) && !menuOpen && <output className="online-invitation bout-dock">
+          <div className="dock-copy"><h1>{status.network.mode === 'countdown' ? 'Duel in ' + status.network.countdown : status.network.mode === 'error' ? 'Connection interrupted' : 'Finding a challenger…'}{status.network.mode !== 'error' && status.network.mode !== 'countdown' && <small>{Math.min(2, status.network.players)} / 2</small>}</h1>
+          {status.network.mode === 'error' && <p>{status.network.label}</p>}</div><div className="dock-actions"><Button className="dock-button" onClick={playBot}><Bot size={16}/>Play with a Bot</Button><button className="dock-link" onClick={() => api.current?.leaveOnline()}>Back to menu</button></div>
+        </output>}
+        {ready && !tutorial && status.phase === 'finished' && status.resultReady && !menuOpen && <div className="game-result bout-dock" aria-live="polite">
+          <div className="dock-copy"><h1>{status.winner === 0 ? 'Well struck.' : 'Down to the last line.'}</h1><p>{status.result || 'Bout complete'}</p>
+          <p className="bout-tally">{status.hits} {status.hits === 1 ? 'hit' : 'hits'} · {status.blocks} {status.blocks === 1 ? 'clash' : 'clashes'} · {status.cuts} {status.cuts === 1 ? 'cut' : 'cuts'}</p>
+          {online && status.network.mode !== 'playing' && <p>{status.network.label}</p>}</div>
+          <div className="dock-actions"><Button className="dock-button dock-primary" disabled={online && (status.network.mode !== 'playing' || status.network.label.startsWith('Rematch requested'))} onClick={restart}><RotateCcw size={16} />{online ? status.network.label.startsWith('Rematch requested') ? 'Waiting for rival…' : 'Request rematch' : 'One more round'}</Button>
+          <div className="dock-links">{online && <button aria-label="Leaderboard" onClick={() => openPanel('leaderboard')}><InkCrown/></button>}<button className="dock-link" onClick={chooseOpponent}>Back to menu</button></div></div>
+        </div>}
+        {!tutorial && status.phase === 'fighting' && !menuOpen && contextualHint && <output className="game-context">{touch ? contextualHint.replace('Hold E', 'Hold Interact').replace(' · G to let go', '').replace('E — pick up', 'Interact — pick up').replace('E to pick it up', 'Interact to pick it up').replace('G to drop · E to take', 'Drop, then Interact to take').replace('C — chop down at the gripping hand', 'Swing down at the gripping hand').replace('right-drag to change', 'drag the guard pad to change').replace('Q to return', 'Menu to return') : contextualHint}</output>}
+        <footer className="game-footer">
+          <div className="footer-tools"><button className="game-control-hint" onClick={() => openPanel('controls')} aria-label="Show all controls"><CircleHelp size={17} /><span><b>WASD</b> move <i>·</i> <b>Mouse</b> swing & guard</span></button>{ready && !tutorial && !online && <button className="yard-shortcut" onClick={replayTraining} aria-label="Replay training">Practice yard <ArrowUpRight size={14}/></button>}</div>
+          <div className="game-menu-links">
+            {!tutorial && status.phase === 'fighting' && !status.pointerLocked && !menuOpen && <button className="mouse-hint" onClick={() => api.current?.captureMouse()}>Click to control</button>}
+            <button className="game-menu-button" disabled={!ready} onClick={() => openPanel('menu')} aria-label="Open game menu"><Settings2 size={18}/><span>Menu</span><kbd>Esc</kbd></button>
           </div>
-          <div className="balance-note"><span className="small-status-dot" /><div>Assisted balance<p>IK sets the pose. Physical joints yield to impacts and recover.</p></div></div>
-        </aside>
-        <section className="stage-wrap" aria-label="Physics playground">
-          <div className="scene-topline"><div><span className="court-mark">01</span><span>TEST COURT</span></div><span className={`simulation-state ${ragdoll ? 'is-ragdoll' : ''}`}><span />{paused ? 'PAUSED' : ragdoll ? 'RAGDOLL' : 'LIVE SIMULATION'}</span></div>
-          <div className="three-stage" ref={stage} />
-          {!ready && <div className="loading-state" role={error ? 'alert' : 'status'}>{error ? <><p>{error}</p><Button onClick={() => window.location.reload()}>Reload playground</Button></> : <><Orbit className="loading-orbit" /><p>Waking up your stick figure…</p></>}</div>}
-          {ready && hint && <div className="first-hint"><div className="hint-icon"><MoveUpRight size={19} /></div><div><strong>Start with an arm.</strong><p>Click it, or use “Test arm impact”.</p></div><button aria-label="Dismiss tip" onClick={() => setHint(false)}><X size={15} /></button></div>}
-          <div className="scene-bottomline">
-            <div className="scene-readout"><span className="readout-label">BALLS</span><strong>{String(status.balls).padStart(2, '0')}</strong><span className="readout-divider" /><span className="readout-label">CONTACTS</span><strong>{String(status.hits).padStart(2, '0')}</strong></div>
-            <div className="playback"><span className="playback-speed">{slow ? '0.25' : '1.0'}×</span><Button variant="ghost" size="icon" disabled={!ready} aria-label={paused ? 'Resume simulation' : 'Pause simulation'} onClick={() => { setPaused(!paused); api.current?.setPaused(!paused); }}>{paused ? <Play size={17} /> : <Pause size={17} />}</Button><Button variant="ghost" size="icon" disabled={!ready} aria-label="Reset playground" onClick={reset}><RotateCcw size={17} /></Button></div>
-          </div>
-          <div className="status-line" aria-live="polite"><Sparkles size={13} /><span>{status.message}</span><span className="orbit-tip">Right-drag to orbit · scroll to zoom</span></div>
-        </section>
-      </div>
+        </footer>
+        {ready && status.phase === 'fighting' && !menuOpen && (!tutorial || lessonActive) && <CombatControls key={tutorial?.step === 'move' ? 'move' : tutorial?.step === 'parry' ? 'parry' : tutorial ? 'swing' : 'duel'} api={engine} lesson={tutorial ? tutorial.step === 'move' ? 'move' : tutorial.step === 'parry' ? 'parry' : 'swing' : undefined}/>}
+
+      </section>
+      <Dialog open={menuOpen} onOpenChange={open => { if (!open) closePanel(); }}>
+        <DialogContent className={"ink-menu" + (panel === 'armory' ? " armory-menu" : "")} finalFocus={false}>
+          <DialogTitle>{panel === 'leaderboard' && <InkCrown/>}{panel === 'armory' ? 'Choose your steel.' : panel === 'leaderboard' ? 'The leaderboard.' : panel === 'controls' ? 'Know your moves.' : status.phase === 'fighting' ? 'Take a breath.' : 'Make it your fight.'}</DialogTitle>
+          <DialogDescription className="sr-only">{panel === 'armory' ? 'Weapon selection' : panel === 'leaderboard' ? 'Duel standings' : panel === 'controls' ? 'Game controls' : 'Game settings'}</DialogDescription>
+          <nav className="ink-menu-tabs" aria-label="Menu sections"><button aria-pressed={panel === 'armory'} onClick={() => setPanel('armory')}>Weapons</button><button aria-pressed={panel === 'menu' || panel === null} onClick={() => setPanel('menu')}>Arena & sound</button><button aria-pressed={panel === 'controls'} onClick={() => setPanel('controls')}>Controls</button><button aria-pressed={panel === 'leaderboard'} onClick={() => setPanel('leaderboard')}>Leaderboard</button></nav>
+          {panel === 'armory' ? <Armory equipped={loadoutId(status.options.playerWeapon, status.options.playerSkin)} initialSelection={armorySelection} locked={online || !!tutorial} shop={shop} equip={equipWeapon}/> : panel === 'leaderboard' ? <Leaderboard/> : panel === 'controls' ? <div className="ink-controls-list">{controls.map(([key, label]) => <div key={key}><kbd>{key}</kbd><span>{label}</span></div>)}<p className="touch-help">Touch: use the left stick to move. Hold and drag the right pad to swing. Tap Guard to keep your guard up; drag the pad to aim it. Tap Guard again to attack. Two fingers on the arena look and zoom. Hold Interact to pick up, stand or climb. Drag down to strike low. Drop releases your weapon or lets go of the ledge.</p></div> : <>
+            <div className="ink-setup">
+              <span id="arena-label">Arena</span><Select value={status.options.arena} onValueChange={v => { if (v) api.current?.configure({ arena: v as ArenaKind }); }} disabled={!ready || online || !!tutorial}><SelectTrigger aria-labelledby="arena-label"><SelectValue>{ARENAS[status.options.arena].name}</SelectValue></SelectTrigger><SelectContent className="ink-select">{Object.values(ARENAS).map(a => <SelectItem key={a.kind} value={a.kind}>{a.name}</SelectItem>)}</SelectContent></Select>
+              <div className="ink-field"><span>Your weapon</span><button className="ink-loadout-link setup-weapon-link" onClick={() => setPanel('armory')}>{loadoutName(status.options.playerWeapon, status.options.playerSkin)}<ArrowUpRight size={16}/></button></div>
+              <div className="ink-field"><span id="rivalWeapon-label">Rival weapon</span><Select value={status.options.rivalWeapon} onValueChange={v => { if (v) api.current?.configure({ rivalWeapon: v as WeaponKind, rivalSkin: null }); }} disabled={!ready || online || !!tutorial}><SelectTrigger aria-labelledby="rivalWeapon-label"><SelectValue>{WEAPONS[status.options.rivalWeapon].name}</SelectValue></SelectTrigger><SelectContent className="ink-select">{Object.values(WEAPONS).map(w => <SelectItem key={w.kind} value={w.kind}>{w.name}</SelectItem>)}</SelectContent></Select></div>
+            </div>
+            {online && <p className="ink-menu-note">Loadouts locked during battle.</p>}
+            <div className="ink-mode-row"><ToggleGroup value={[status.practice ? 'practice' : 'duel']} onValueChange={v => { if (v[0]) api.current?.setPractice(v[0] === 'practice'); }} disabled={!ready || online || !!tutorial} aria-label="Game mode"><ToggleGroupItem value="duel">Duel</ToggleGroupItem><ToggleGroupItem value="practice">Practice</ToggleGroupItem></ToggleGroup><Button variant="ghost" disabled={!ready || online || !!tutorial} onClick={() => api.current?.ledgeDrill()}>Ledge drill ↗</Button></div>
+            <div className="ink-audio">{([['Effects', sfxVolume, setSfxVolume, 'effects'], ['Crowd', crowdVolume, setCrowdVolume, 'crowd']] as const).map(([label, value, setter, channel]) => <label key={channel}><span>{label}</span><input type="range" min="0" max="100" value={Math.round(value * 100)} aria-label={label + ' volume'} onChange={e => { const next = Number(e.target.value) / 100; setter(next); api.current?.setVolume(channel, next); }} /><output>{Math.round(value * 100)}%</output></label>)}</div>
+            <div className="ink-extras">{!online && <button onClick={replayTraining}>Replay training</button>}<button onClick={() => api.current?.setMuted(!status.muted)}>{status.muted ? 'Unmute all sounds' : 'Mute all sounds'}</button><button disabled={online} aria-pressed={status.slow} onClick={() => api.current?.setSlow(!status.slow)}>{status.slow ? 'Normal speed' : 'Slow motion'}</button><Link href="/lab">Rig lab <ArrowUpRight size={14}/></Link></div>
+          </>}
+          <div className="ink-menu-actions"><Button className="ink-primary" disabled={!ready} onClick={panel === 'leaderboard' && !online && status.phase !== 'fighting' ? chooseOpponent : closePanel}><Play size={16}/>{panel === 'leaderboard' ? online || status.phase === 'fighting' ? 'Back to battle' : 'Start battle' : panel === 'armory' ? 'Back to menu' : tutorial ? 'Back to training' : status.phase === 'ready' && !online ? 'Start battle' : 'Back to the arena'}</Button>{panel !== 'leaderboard' && tutorial && <Button variant="ghost" onClick={() => { setPanel(null); api.current?.retryTutorial(); }}>Reset positions</Button>}{panel !== 'leaderboard' && (online || status.phase !== 'ready' || tutorial) && <Button variant="ghost" disabled={!ready} onClick={chooseOpponent}><Users size={16}/>{online ? 'Leave online' : tutorial ? 'Skip training' : 'Back to menu'}</Button>}</div>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

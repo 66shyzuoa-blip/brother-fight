@@ -47,3 +47,11 @@ next-env.d.ts
 # Static Genex export (source remains in hosted/)
 /dist-game/
 /dist-sites-backup/
+
+# Local browser validation artifacts
+/.playwright-cli/
+/output/
+
+# Temporary physics probes and model inspection views
+/output/probe-*.ts
+/output/weapon-review/

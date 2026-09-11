@@ -4,10 +4,13 @@ export const vec = (v: number[] | { x: number; y: number; z: number }) =>
   Array.isArray(v) ? new Vector3(v[0], v[1], v[2]) : new Vector3(v.x, v.y, v.z);
 
 /** Analytic two-bone IK. Unreachable goals clamp without stretching the bones. */
-export function solveTwoBone(start: Vector3, target: Vector3, pole: Vector3, a: number, b: number) {
+export function solveTwoBone(start: Vector3, target: Vector3, pole: Vector3, a: number, b: number, bendLimits?: readonly [number, number]) {
   const direction = target.clone().sub(start);
   if (direction.lengthSq() < 1e-10) direction.set(0, -1, 0);
-  const distance = Math.max(Math.abs(a - b) + 1e-5, Math.min(a + b - 1e-5, direction.length()));
+  const reachAt = (angle: number) => Math.sqrt(a * a + b * b + 2 * a * b * Math.cos(angle));
+  const minReach = bendLimits ? reachAt(bendLimits[1]) : Math.abs(a - b) + 1e-5;
+  const maxReach = bendLimits ? reachAt(bendLimits[0]) : a + b - 1e-5;
+  const distance = Math.max(minReach, Math.min(maxReach, direction.length()));
   direction.normalize();
   const bend = pole.clone().addScaledVector(direction, -pole.dot(direction));
   if (bend.lengthSq() < 1e-8) {
