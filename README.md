@@ -1,5 +1,7 @@
 # Stick & Steel
 
+Licensed under the [MIT License](LICENSE). Third-party dependencies and the bundled font retain their own licenses.
+
 [Play the current game on Genex](https://genex.games/stick-steel) · [GitHub source](https://github.com/Rabneba/stick-steel)
 
 ![Stick & Steel — The Splinter Pit](public/assets/stick-steel-cover.webp)
