@@ -1,6 +1,6 @@
 import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {makeRig,resetRig,captureRig,driveRig,renderRig,strikingContact,grabJoint,heading} from './animal-rig.js';
+import {makeRig,resetRig,captureRig,driveRig,renderRig,strikingContact,grabJoint,heading,launchRig} from './animal-rig.js';
 
 const $=id=>document.getElementById(id), V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z), clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const overlay=$('overlay'),start=$('start'),controls=$('controls'),notice=$('notice');
@@ -80,25 +80,25 @@ function createPhysics(){
  players=[0,1].map(id=>{
   const x=id?2:-2;
   const facing=id?-Math.PI/2:Math.PI/2,q=heading(facing),groups=id?((4<<16)|3):((2<<16)|5);
-  const rb=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,.83,0).setRotation(q).setLinearDamping(.45).setAngularDamping(2.5).setCcdEnabled(true));
+  const rb=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,.94,0).setRotation(q).setLinearDamping(.45).setAngularDamping(2.5).setCcdEnabled(true));
   const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.30,.38).setMass(1.6).setFriction(.60).setRestitution(.08).setCollisionGroups(groups),rb);
-  const p={id,rb,collider,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.83,0),prevQ:q.clone(),renderPos:V(x,.83,0),renderQ:q.clone(),upright:1};makeRig(world,p,groups);return p;
+  const p={id,rb,collider,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.94,0),prevQ:q.clone(),renderPos:V(x,.94,0),renderQ:q.clone(),upright:1,liftLock:0,grabWindow:0};makeRig(world,p,groups);return p;
  });
 }
 function pos(p){const q=p.rb.translation();return V(q.x,q.y,q.z);}
 function flatDir(a,b){const d=pos(b).sub(pos(a));d.y=0;return d.lengthSq()>.0001?d.normalize():V(Math.sin(a.facing),0,Math.cos(a.facing));}
 function tell(s){notice.textContent=s;noticeUntil=now+1.2;}
 function fx(p){for(let i=0;i<9;i++){const m=ell(scene,i%2?0xffe9a0:0xffffff,p.x,p.y,p.z,.085,.085,.085);particles.push({m,v:V((Math.random()-.5)*5,Math.random()*3+1,(Math.random()-.5)*5),life:.4});}}
-function release(throwIt=false){if(!held)return;const {a,b,joint}=held;held=null;if(joint)world.removeImpulseJoint(joint,true);if(throwIt){const d=V(Math.sin(a.facing),0,Math.cos(a.facing));b.stun=1.8;b.recoil=.5;b.hp=Math.max(0,b.hp-12);b.rb.setLinvel({x:d.x*9,y:4.6,z:d.z*9},true);b.rb.setAngvel({x:d.z*7,y:2,z:-d.x*7},true);a.anim=a.duration=.45;a.action='throw';tell('飛出去啦！');shake=.18;fx(pos(b));}else{b.stun=Math.max(b.stun,.35);}}
+function release(throwIt=false){if(!held)return;const {a,b,joint}=held;held=null;if(joint)world.removeImpulseJoint(joint,true);if(throwIt){const d=V(Math.sin(a.facing),0,Math.cos(a.facing));b.stun=1.8;b.recoil=.5;b.hp=Math.max(0,b.hp-12);b.liftLock=.65;launchRig(b,V(d.x*6.4,4.5,d.z*6.4),V(d.z*3.8,1.4,-d.x*3.8));a.anim=a.duration=.45;a.action='throw';tell('飛出去啦！');shake=.18;fx(pos(b));}else{b.stun=Math.max(b.stun,.35);}}
 function attack(a,kind){
  if(phase!=='playing'||a.stun>0||held?.b===a)return;
  if(a.cd>0){if(a.id===0&&a.cd<.25)a.buffer={kind,life:.28};return;}
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z);
- if(kind==='jump'){if(p.y<1.04){const v=a.rb.linvel();a.rb.setLinvel({x:v.x,y:5.5,z:v.z},true);a.anim=a.duration=.54;a.action='jump';a.cd=.28;}return;}
+ if(kind==='jump'){if(p.y<1.04){const v=a.rb.linvel();a.liftLock=.35;launchRig(a,V(v.x,5.5,v.z),V());a.anim=a.duration=.54;a.action='jump';a.cd=.28;}return;}
  if(kind==='grab'){
   if(held?.a===a){release(true);a.cd=.55;return;}
   a.action='grab';a.anim=a.duration=.34;a.cd=.36;
-  if(!held&&dist<1.50&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);held={a,b,life:2.8,joint:grabJoint(world,a,b)};a.cd=.20;b.stun=Math.max(b.stun,.4);b.pending=null;tell('抓住了！再按一次投擲');}
+  if(!held&&dist<1.65&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);a.grabWindow=.42;}
   return;
  }
  if(held?.a===a)release(false);
@@ -106,7 +106,7 @@ function attack(a,kind){
  if(dist<2.5&&Math.abs(d.y)<1.3)a.facing=Math.atan2(d.x,d.z);
  a.action=kind;a.anim=a.duration=kick?.58:.36;a.cd=kick?.72:.43;
  a.pending={kind,at:kick?.13:.08,life:kick?.40:.30,heading:a.facing};
- if(kick&&p.y<1.04){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.rb.setLinvel({x:v.x*.4+f.x*3.4,y:2.8,z:v.z*.4+f.z*3.4},true);a.recoil=.23;}
+ if(kick&&p.y<1.04){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.liftLock=.30;launchRig(a,V(v.x*.4+f.x*3.4,2.8,v.z*.4+f.z*3.4),V());a.recoil=.23;}
 }
 function resolveAttack(a,hit){
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z),kick=hit.kind==='kick';
@@ -121,14 +121,14 @@ function resolveAttack(a,hit){
  fx(q);shake=kick?.14:.065;tell(kick?'飛踢命中！':'砰！');return true;
 }
 function drive(p,x,z,dt){
- p.cd=Math.max(0,p.cd-dt);p.anim=Math.max(0,p.anim-dt);p.hitFlash=Math.max(0,p.hitFlash-dt);p.recoil=Math.max(0,p.recoil-dt);
+ p.liftLock=Math.max(0,p.liftLock-dt);p.grabWindow=Math.max(0,p.grabWindow-dt);p.cd=Math.max(0,p.cd-dt);p.anim=Math.max(0,p.anim-dt);p.hitFlash=Math.max(0,p.hitFlash-dt);p.recoil=Math.max(0,p.recoil-dt);
  if(p.pending){p.pending.at-=dt;p.pending.life-=dt;if(p.pending.life<=0||p.stun>0)p.pending=null;}
  if(p.buffer){p.buffer.life-=dt;if(p.buffer.life<=0)p.buffer=null;else if(p.cd<=0){const kind=p.buffer.kind;p.buffer=null;attack(p,kind);}}
  const old=p.stun;p.stun=Math.max(0,p.stun-dt);
  if(held?.b===p)return;
  if(p.stun>0)return;
  const q=pos(p);if(q.y<-.35||Math.hypot(q.x,q.z)>radius+.28)return;
- if(old>0&&q.y<.65){p.rb.applyImpulse(V(0,2.1,0),true);}
+ if(old>0){p.grabWindow=0;p.recoil=Math.max(p.recoil,.25);}
  if(p.recoil>0)return;
  const len=Math.hypot(x,z);if(len>.08){x/=Math.max(1,len);z/=Math.max(1,len);if(!p.pending)p.facing=angle(p.facing,Math.atan2(x,z),16,dt);}
  const v=p.rb.linvel(),speed=held?.a===p?2.0:p.pending?2.8:4.1,blend=1-Math.exp(-(len>.08?13:10)*dt);
@@ -154,6 +154,7 @@ function sim(dt){
  for(const p of players)driveRig(p,held,dt);
  world.step();
  for(const p of players){if(p.pending&&p.pending.at<=0&&p.stun<=0&&resolveAttack(p,p.pending))p.pending=null;}
+ if(!held)for(const a of players){if(a.grabWindow<=0||a.stun>0)continue;const b=players[1-a.id],joint=grabJoint(world,a,b);if(joint){held={a,b,life:2.8,joint};a.grabWindow=0;a.cd=.20;b.stun=Math.max(b.stun,.4);b.pending=null;b.grabWindow=0;tell('抓住了！再按一次投擲');break;}}
  for(const p of players)if(pos(p).y< -3){roundEnd(1-p.id,p.id===0?'你被丟出擂台了！':'熊貓掉出擂台！');break;}
 }
 function visual(dt){
@@ -180,14 +181,14 @@ function visual(dt){
  const target=V(focus.x,focus.y+cameraDistance*.53,focus.z+cameraDistance*.88);
  shake=Math.max(0,shake-dt);if(shake)target.x+=(Math.random()-.5)*shake*1.0;
  camera.position.lerp(target,1-Math.exp(-7*dt));camera.lookAt(focus.x,focus.y,focus.z);
- if(now>=uiAt){uiAt=now+.10;for(const p of players){$('hp'+p.id).style.width=p.hp+'%';$('state'+p.id).textContent=held?.b===p?'被抓住！':p.stun>0?'暈頭轉向':held?.a===p?'抓住對手':'正常';}
+ if(now>=uiAt){uiAt=now+.10;for(const p of players){$('hp'+p.id).style.width=p.hp+'%';$('state'+p.id).textContent=held?.b===p?'被抓住！':p.stun>0?'暈頭轉向':held?.a===p?'抓住對手':p.recoil>0&&pos(p).y<.76?'起身中':'正常';}
  $('clock').textContent=String(Math.floor(Math.ceil(remaining)/60)).padStart(2,'0')+':'+String(Math.ceil(remaining)%60).padStart(2,'0');}
  if(now>noticeUntil&&notice.textContent)notice.textContent='';
  renderer.render(scene,camera);
 }
 function frame(t){requestAnimationFrame(frame);const dt=Math.min(.05,(t-(last||t))/1000);last=t;now=t/1000;acc+=dt;while(acc>=step){sim(step);acc-=step;}visual(dt);}
 function reset(){
- release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.8,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.prev.set(p.id?2:-2,.8,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.set(0,0,0);resetRig(p,p.id?2:-2,.83,0);}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
+ release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.94,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.liftLock=p.grabWindow=0;p.prev.set(p.id?2:-2,.94,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.set(0,0,0);resetRig(p,p.id?2:-2,.94,0);}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
 }
 let pointer=null;const stick=$('stick'),knob=$('knob');
 function joystick(e){const r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,m=Math.max(1,Math.hypot(x,y)/(r.width*.34));move.x=x/m/(r.width*.34);move.z=y/m/(r.width*.34);knob.style.transform='translate('+x/m+'px,'+y/m+'px)';}

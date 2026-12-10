@@ -47,12 +47,12 @@ function motor(rb,target,k,drag,cap,dt){
  rb.applyTorqueImpulse(axis,true);
 }
 export function driveRig(p,held,dt){
- const v=p.rb.linvel(),speed=Math.hypot(v.x,v.z),ground=p.rb.translation().y<1.02;
+ const v=p.rb.linvel(),at=p.rb.translation(),speed=Math.hypot(v.x,v.z),ground=at.y<1.13&&Math.hypot(at.x,at.z)<5.03;
  const active=p.stun<=0&&held?.b!==p&&p.rb.translation().y>-.35;
  p.gait=damp(p.gait,active&&ground?Math.min(speed/3.7,1):0,10,dt);
- p.walk+=dt*(5+speed*2)*p.gait;
+ p.walk+=dt*(5+speed*2.5)*p.gait;
  const wave=Math.sin(p.walk)*p.gait;
- let arm=[wave*.65,-wave*.65],leg=[-wave*.60,wave*.60],elbow=[-.26,-.26],knee=[.12,.12],spread=[-.30,.30],lean=.10*p.gait;
+ let arm=[wave*.64,-wave*.64],leg=[-wave*.60,wave*.60],elbow=[-.22,-.22],knee=[.10+Math.max(0,wave)*.55,.10+Math.max(0,-wave)*.55],spread=[-.30,.30],lean=.055*p.gait;
  if(p.anim>0&&p.duration>0){
   const t=clamp(1-p.anim/p.duration,0,1),stroke=t<.24?-.32*Math.sin(t/.24*Math.PI):Math.sin((t-.24)/.76*Math.PI);
   if(p.action==='kick'){leg[1]=-1.55*stroke;knee[1]=.12;arm=[-.7,.5];lean=-.23*stroke;}
@@ -63,24 +63,31 @@ export function driveRig(p,held,dt){
  if(held?.a===p){arm=[-1.3,-1.3];elbow=[-.22,-.22];spread=[-.13,.13];}
  if(active){
   const desired=heading(p.facing).multiply(rot(lean,0,wave*.07));
-  motor(p.rb,desired,24,3.5,.45,dt);
-  // Assisted balance keeps the torso supported; the actual limbs remain dynamic.
-  const at=p.rb.translation();
-  if(ground&&Math.hypot(at.x,at.z)<5.05&&v.y<1.0){
-   const force=clamp((.83-at.y)*72-v.y*8,0,23);
+  // Balance assistance acts on the complete articulated mass, not only the torso.
+  motor(p.rb,desired,62,10,.95,dt);
+  if(ground&&v.y<1.2&&p.liftLock<=0){
+   const force=clamp(39+(.94-at.y)*150-v.y*18,0,78);
    p.rb.applyImpulse(V(0,force*dt,0),true);
   }
  }
  for(const b of p.bones){
-  if(!active)continue;
   const i=Number(b.name.slice(-1));let local;
   if(b.name==='head')local=rot(-lean*.5,0,wave*.09);
   else if(b.name.startsWith('arm'))local=rot(arm[i],0,spread[i]);
   else if(b.name.startsWith('paw'))local=rot(elbow[i]);
   else if(b.name.startsWith('leg'))local=rot(leg[i],0,(i===0?-.08:.08));
   else local=rot(knee[i]);
-  const target=quat(b.parent.rb).multiply(local);
-  const head=b.name==='head';motor(b.rb,target,head?6:3.1,head?.70:.28,head?.12:.072,dt);
+  const parentQ=quat(b.parent.rb),head=b.name==='head';
+  if(!active){
+   // A soft angular limit prevents a limp joint from spinning all the way around.
+   const rel=parentQ.clone().invert().multiply(quat(b.rb)).normalize();
+   if(rel.w<0)rel.set(-rel.x,-rel.y,-rel.z,-rel.w);
+   const a=2*Math.acos(clamp(rel.w,-1,1)),max=head?.85:b.name.startsWith('paw')||b.name.startsWith('foot')?1.55:1.9;
+   if(a>max){const limited=Q().slerp(rel,max/a);motor(b.rb,parentQ.multiply(limited),8,.7,.15,dt);}
+   continue;
+  }
+  const target=parentQ.multiply(local);
+  motor(b.rb,target,head?12:9,head?1.25:.85,head?.24:.18,dt);
  }
 }
 export function renderRig(p,alpha,dt){
@@ -105,7 +112,16 @@ export function strikingContact(world,a,b,kind){
  return false;
 }
 export function grabJoint(world,a,b){
- const hand=a.byName.paw1,point=vec(hand.rb),center=vec(b.rb),local=point.clone().sub(center).applyQuaternion(quat(b.rb).invert());
- if(local.length()>.50)local.setLength(.50);
- return world.createImpulseJoint(RAPIER.JointData.spherical(V(0,-.10,.025),local),hand.rb,b.rb,true);
+ const hand=a.byName.paw1,anchor=V(0,-.05,.025),point=vec(hand.rb).add(anchor.clone().applyQuaternion(quat(hand.rb))),center=vec(b.rb);
+ const local=point.clone().sub(center).applyQuaternion(quat(b.rb).invert());
+ if(local.length()>.48)return null;
+ return world.createImpulseJoint(RAPIER.JointData.spherical(anchor,local),hand.rb,b.rb,true);
+}
+
+// Give every segment the same launch velocity; preserve articulated tumbling rather than dragging the trunk through its limbs.
+export function launchRig(p,velocity,spin){
+ for(const rb of [p.rb,...p.bones.map(b=>b.rb)]){
+  const offset=vec(rb).sub(vec(p.rb)),v=velocity.clone().add(spin.clone().cross(offset).multiplyScalar(.35));
+  rb.setLinvel(v,true);rb.setAngvel(spin,true);
+ }
 }
