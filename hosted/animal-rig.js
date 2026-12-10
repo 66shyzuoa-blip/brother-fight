@@ -66,46 +66,65 @@ export function actionStroke(t){
 }
 export function driveRig(p,held,dt){
  const v=p.rb.linvel(),at=p.rb.translation(),speed=Math.hypot(v.x,v.z),ground=at.y<1.13&&Math.hypot(at.x,at.z)<5.03;
- const active=p.stun<=0&&held?.b!==p&&p.rb.translation().y>-.35;
- p.gait=damp(p.gait,active&&ground?Math.min(speed/3.7,1):0,10,dt);
- p.walk+=dt*(5+speed*2.5)*p.gait;
- const wave=Math.sin(p.walk)*p.gait;
- let arm=[wave*.64,-wave*.64],leg=[-wave*.60,wave*.60],elbow=[-.22,-.22],knee=[.10+Math.max(0,wave)*.55,.10+Math.max(0,-wave)*.55],spread=[-.30,.30],lean=.055*p.gait;
+ const active=p.stun<=0&&held?.b!==p&&at.y>-.35;
+ const recovering=active&&p.recover>0;
+ const strength=recovering?Math.max(.12,1-p.recover/.75):1;
+ const limbDamping=active?3:.35;
+ for(const b of p.bones)b.rb.setAngularDamping(limbDamping);
+ p.rb.setAngularDamping(active?2.5:.35);
+ p.gait=damp(p.gait,active&&ground&&!recovering?Math.min(speed/3.2,1):0,9,dt);
+ p.walk+=dt*(5.8+speed*2.0)*p.gait;
+ const wave=Math.sin(p.walk)*p.gait,side=Math.cos(p.walk)*p.gait;
+ let arm=[wave*.88,-wave*.88],leg=[-wave*.86,wave*.86],elbow=[-.35-Math.max(0,-wave)*.38,-.35-Math.max(0,wave)*.38],knee=[.12+Math.max(0,wave)*.78,.12+Math.max(0,-wave)*.78],spread=[-.31,.31],lean=.14*p.gait,twist=wave*.18,roll=side*.15;
+ let armYaw=[0,0];
  if(p.anim>0&&p.duration>0){
   const t=clamp(1-p.anim/p.duration,0,1),stroke=actionStroke(t);
   if(p.action==='kick'){leg[1]=-1.85*stroke;knee[1]=.08;leg[0]=.30*stroke;arm=[-.9,.7];lean=-.42*stroke;}
   else if(p.action==='jump'){leg=[.28,.28];knee=[.55,.55];arm=[-.65,-.65];}
   else if(p.action==='grab'||p.action==='throw'){arm=[-1.6*stroke,-1.6*stroke];elbow=[-.18,-.18];spread=[-.05,.05];}
-  else{const i=p.strikeSide??1;arm[i]=-1.82*stroke;elbow[i]=-.22-.20*stroke;spread[i]=(i===0?-1:1)*.07;arm[1-i]=.60*stroke;lean=.28*stroke;}
+  else{
+   // A wide hook: shoulder winds out, torso twists, then the paw sweeps across the front.
+   const i=p.strikeSide??1,sign=i===0?-1:1;
+   const load=t<.26?smooth(t/.26):1-smooth((t-.26)/.18);
+   const swing=t<.24?0:smooth((t-.24)/.26)*(1-smooth((t-.66)/.34));
+   arm[i]=-.88-.70*swing+.40*load;
+   armYaw[i]=sign*(.95*load-.65*swing);
+   elbow[i]=-.94*load-.12*swing-.22;
+   spread[i]=sign*(.62*load+.12);
+   arm[1-i]=-.40-.45*load;elbow[1-i]=-.62;
+   twist=sign*(-.38*load+.48*swing);roll=-sign*.13*swing;lean=.09+.27*swing;
+  }
  }
- if(held?.a===p){arm=[-1.3,-1.3];elbow=[-.22,-.22];spread=[-.13,.13];}
+ if(held?.a===p){arm=[-1.45,-1.45];elbow=[-.22,-.22];spread=[-.13,.13];armYaw=[0,0];}
+ if(recovering){arm=[-.65,-.65];elbow=[-.70,-.70];leg=[.35,.35];knee=[.65,.65];lean=.22;twist=roll=0;}
  if(active){
-  const desired=heading(p.facing).multiply(rot(lean,0,wave*.07));
+  const desired=heading(p.facing).multiply(rot(lean,twist,roll));
   // Balance assistance acts on the complete articulated mass, not only the torso.
-  motor(p.rb,desired,62,10,.95,dt);
+  motor(p.rb,desired,62*strength,10*strength,.95*strength,dt);
   if(ground&&v.y<1.2&&p.liftLock<=0){
-   const force=clamp(39+(.94-at.y)*150-v.y*18,0,78);
+   const wanted=.94+Math.abs(Math.sin(p.walk))*.055*p.gait-(recovering?.16*(1-strength):0);
+   const force=clamp(39+(wanted-at.y)*150-v.y*18,0,78)*strength;
    p.rb.applyImpulse(V(0,force*dt,0),true);
   }
  }
  for(const b of p.bones){
   const i=Number(b.name.slice(-1));let local;
   if(b.name==='head')local=rot(-lean*.5,0,wave*.09);
-  else if(b.name.startsWith('arm'))local=rot(arm[i],0,spread[i]);
+  else if(b.name.startsWith('arm'))local=rot(arm[i],armYaw[i],spread[i]);
   else if(b.name.startsWith('paw'))local=rot(elbow[i]);
-  else if(b.name.startsWith('leg'))local=rot(leg[i],0,(i===0?-.08:.08));
+  else if(b.name.startsWith('leg'))local=rot(leg[i],0,(i===0?-.11:.11));
   else local=rot(knee[i]);
   const parentQ=quat(b.parent.rb),head=b.name==='head';
   if(!active){
    // A soft angular limit prevents a limp joint from spinning all the way around.
    const rel=parentQ.clone().invert().multiply(quat(b.rb)).normalize();
    if(rel.w<0)rel.set(-rel.x,-rel.y,-rel.z,-rel.w);
-   const a=2*Math.acos(clamp(rel.w,-1,1)),max=head?.85:b.name.startsWith('paw')||b.name.startsWith('foot')?1.55:1.9;
-   if(a>max){const limited=Q().slerp(rel,max/a);motor(b.rb,parentQ.multiply(limited),8,.7,.15,dt);}
+   const a=2*Math.acos(clamp(rel.w,-1,1)),max=head?1.05:b.name.startsWith('paw')||b.name.startsWith('foot')?1.9:2.25;
+   if(a>max){const limited=Q().slerp(rel,max/a);motor(b.rb,parentQ.multiply(limited),3,.15,.045,dt);}
    continue;
   }
   const target=parentQ.multiply(local);
-  limbServo(b.rb,target,dt,p.anim>0||held?.a===p);
+  limbServo(b.rb,target,dt*strength,p.anim>0||held?.a===p);
  }
 }
 export function renderRig(p,alpha,dt){
@@ -156,4 +175,11 @@ export function launchRig(p,velocity,spin){
   const offset=vec(rb).sub(vec(p.rb)),v=velocity.clone().add(spin.clone().cross(offset).multiplyScalar(.35));
   rb.setLinvel(v,true);rb.setAngvel(spin,true);
  }
+}
+
+// Knockout does not retain a standing pose or a movement target.
+export function dropRig(p,direction,power=1){
+ const spin=V(direction.z*3.5, .55, -direction.x*3.5).multiplyScalar(power);
+ const v=p.rb.linvel();launchRig(p,V(v.x,Math.max(.25,v.y),v.z),spin);
+ for(const b of p.bones){b.rb.setAngularDamping(.35);b.rb.applyTorqueImpulse(V((Math.random()-.5)*.075,(Math.random()-.5)*.075,(Math.random()-.5)*.075),true);}
 }
