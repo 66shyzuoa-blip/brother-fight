@@ -46,6 +46,24 @@ function motor(rb,target,k,drag,cap,dt){
  const v=rb.angvel();axis.multiplyScalar(k).addScaledVector(V(v.x,v.y,v.z),-drag).multiplyScalar(dt);if(axis.length()>cap)axis.setLength(cap);
  rb.applyTorqueImpulse(axis,true);
 }
+// Velocity-driven pose servo for active limbs. Dynamic bodies and joints still
+// resolve contacts; knocked-out limbs are not driven by this servo.
+function limbServo(rb,target,dt,attack){
+ const error=target.clone().multiply(quat(rb).invert()).normalize();
+ if(error.w<0)error.set(-error.x,-error.y,-error.z,-error.w);
+ const axis=V(error.x,error.y,error.z),len=axis.length();
+ if(len>1e-6)axis.multiplyScalar(2*Math.atan2(len,error.w)/len);
+ axis.multiplyScalar(attack?23:13);if(axis.length()>(attack?18:11))axis.setLength(attack?18:11);
+ const v=rb.angvel(),blend=1-Math.exp(-(attack?34:22)*dt);
+ rb.setAngvel(V(v.x,v.y,v.z).lerp(axis,blend),true);
+}
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+export function actionStroke(t){
+ if(t<.22)return -.35*smooth(t/.22);
+ if(t<.43)return -.35+1.35*smooth((t-.22)/.21);
+ if(t<.66)return 1;
+ return 1-smooth((t-.66)/.34);
+}
 export function driveRig(p,held,dt){
  const v=p.rb.linvel(),at=p.rb.translation(),speed=Math.hypot(v.x,v.z),ground=at.y<1.13&&Math.hypot(at.x,at.z)<5.03;
  const active=p.stun<=0&&held?.b!==p&&p.rb.translation().y>-.35;
@@ -54,11 +72,11 @@ export function driveRig(p,held,dt){
  const wave=Math.sin(p.walk)*p.gait;
  let arm=[wave*.64,-wave*.64],leg=[-wave*.60,wave*.60],elbow=[-.22,-.22],knee=[.10+Math.max(0,wave)*.55,.10+Math.max(0,-wave)*.55],spread=[-.30,.30],lean=.055*p.gait;
  if(p.anim>0&&p.duration>0){
-  const t=clamp(1-p.anim/p.duration,0,1),stroke=t<.24?-.32*Math.sin(t/.24*Math.PI):Math.sin((t-.24)/.76*Math.PI);
-  if(p.action==='kick'){leg[1]=-1.55*stroke;knee[1]=.12;arm=[-.7,.5];lean=-.23*stroke;}
+  const t=clamp(1-p.anim/p.duration,0,1),stroke=actionStroke(t);
+  if(p.action==='kick'){leg[1]=-1.85*stroke;knee[1]=.08;leg[0]=.30*stroke;arm=[-.9,.7];lean=-.42*stroke;}
   else if(p.action==='jump'){leg=[.28,.28];knee=[.55,.55];arm=[-.65,-.65];}
-  else if(p.action==='grab'||p.action==='throw'){arm=[-1.4*stroke,-1.4*stroke];elbow=[-.35,-.35];}
-  else{arm[1]=-1.48*stroke;elbow[1]=-.62*stroke;arm[0]=.25;lean=.12*stroke;}
+  else if(p.action==='grab'||p.action==='throw'){arm=[-1.6*stroke,-1.6*stroke];elbow=[-.18,-.18];spread=[-.05,.05];}
+  else{const i=p.strikeSide??1;arm[i]=-1.82*stroke;elbow[i]=-.22-.20*stroke;spread[i]=(i===0?-1:1)*.07;arm[1-i]=.60*stroke;lean=.28*stroke;}
  }
  if(held?.a===p){arm=[-1.3,-1.3];elbow=[-.22,-.22];spread=[-.13,.13];}
  if(active){
@@ -87,7 +105,7 @@ export function driveRig(p,held,dt){
    continue;
   }
   const target=parentQ.multiply(local);
-  motor(b.rb,target,head?12:9,head?1.25:.85,head?.24:.18,dt);
+  limbServo(b.rb,target,dt,p.anim>0||held?.a===p);
  }
 }
 export function renderRig(p,alpha,dt){
@@ -101,21 +119,35 @@ export function renderRig(p,alpha,dt){
   b.node.quaternion.copy(pq.clone().invert().multiply(b.renderQ));
  }
 }
-export function strikingContact(world,a,b,kind){
- const limb=a.byName[kind==='kick'?'foot1':'paw1'];
+export function strikingContact(world,a,b,kind,side=1){
+ const limb=a.byName[kind==='kick'?'foot1':'paw'+side];
  if(!limb)return false;
  for(const target of b.colliders){
   let contact=false;
   world.contactPair(limb.collider,target,m=>{if(m.numSolverContacts()>0)contact=true;});
   if(contact)return true;
  }
+ // Forgiving swept-limb hit volume, limited to the actual hand/foot position.
+ // This accommodates render/physics discrepancies without rewarding distant swings.
+ const tip=vec(limb.rb).add(V(0,-.065,0).applyQuaternion(quat(limb.rb)));
+ for(const target of [{rb:b.rb,rad:.36},...b.bones.map(x=>({rb:x.rb,rad:x.name==='head'?.39:.18}))]){
+  const current=vec(target.rb),from=limb.prev||tip,delta=tip.clone().sub(from);
+  const t=clamp(current.clone().sub(from).dot(delta)/Math.max(.00001,delta.lengthSq()),0,1);
+  if(from.clone().addScaledVector(delta,t).distanceTo(current)<target.rad+(kind==='kick'?.27:.25))return true;
+ }
  return false;
 }
 export function grabJoint(world,a,b){
- const hand=a.byName.paw1,anchor=V(0,-.05,.025),point=vec(hand.rb).add(anchor.clone().applyQuaternion(quat(hand.rb))),center=vec(b.rb);
- const local=point.clone().sub(center).applyQuaternion(quat(b.rb).invert());
- if(local.length()>.48)return null;
- return world.createImpulseJoint(RAPIER.JointData.spherical(anchor,local),hand.rb,b.rb,true);
+ const center=vec(b.rb),anchor=V(0,-.05,.025);
+ const hands=[a.byName.paw0,a.byName.paw1].map(hand=>({hand,point:vec(hand.rb).add(anchor.clone().applyQuaternion(quat(hand.rb)))}));
+ hands.sort((x,y)=>x.point.distanceToSquared(center)-y.point.distanceToSquared(center));
+ for(const {hand,point} of hands){
+  const local=point.clone().sub(center).applyQuaternion(quat(b.rb).invert());
+  if(local.length()>.65)continue;
+  // Preserve current anchor on both bodies to prevent a teleport at attachment.
+  return world.createImpulseJoint(RAPIER.JointData.spherical(anchor,local),hand.rb,b.rb,true);
+ }
+ return null;
 }
 
 // Give every segment the same launch velocity; preserve articulated tumbling rather than dragging the trunk through its limbs.

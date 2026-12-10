@@ -82,7 +82,7 @@ function createPhysics(){
   const facing=id?-Math.PI/2:Math.PI/2,q=heading(facing),groups=id?((4<<16)|3):((2<<16)|5);
   const rb=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,.94,0).setRotation(q).setLinearDamping(.45).setAngularDamping(2.5).setCcdEnabled(true));
   const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.30,.38).setMass(1.6).setFriction(.60).setRestitution(.08).setCollisionGroups(groups),rb);
-  const p={id,rb,collider,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.94,0),prevQ:q.clone(),renderPos:V(x,.94,0),renderQ:q.clone(),upright:1,liftLock:0,grabWindow:0};makeRig(world,p,groups);return p;
+  const p={id,rb,collider,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.94,0),prevQ:q.clone(),renderPos:V(x,.94,0),renderQ:q.clone(),upright:1,liftLock:0,grabWindow:0,strikeSide:0};makeRig(world,p,groups);return p;
  });
 }
 function pos(p){const q=p.rb.translation();return V(q.x,q.y,q.z);}
@@ -92,31 +92,32 @@ function fx(p){for(let i=0;i<9;i++){const m=ell(scene,i%2?0xffe9a0:0xffffff,p.x,
 function release(throwIt=false){if(!held)return;const {a,b,joint}=held;held=null;if(joint)world.removeImpulseJoint(joint,true);if(throwIt){const d=V(Math.sin(a.facing),0,Math.cos(a.facing));b.stun=1.8;b.recoil=.5;b.hp=Math.max(0,b.hp-12);b.liftLock=.65;launchRig(b,V(d.x*6.4,4.5,d.z*6.4),V(d.z*3.8,1.4,-d.x*3.8));a.anim=a.duration=.45;a.action='throw';tell('飛出去啦！');shake=.18;fx(pos(b));}else{b.stun=Math.max(b.stun,.35);}}
 function attack(a,kind){
  if(phase!=='playing'||a.stun>0||held?.b===a)return;
- if(a.cd>0){if(a.id===0&&a.cd<.25)a.buffer={kind,life:.28};return;}
+ if(a.cd>0){if(a.id===0)a.buffer={kind,life:Math.min(.85,a.cd+.24)};return;}
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z);
- if(kind==='jump'){if(p.y<1.04){const v=a.rb.linvel();a.liftLock=.35;launchRig(a,V(v.x,5.5,v.z),V());a.anim=a.duration=.54;a.action='jump';a.cd=.28;}return;}
+ if(kind==='jump'){if(p.y<1.19&&a.liftLock<=0&&Math.abs(a.rb.linvel().y)<2){const v=a.rb.linvel();a.liftLock=.35;launchRig(a,V(v.x,5.5,v.z),V());a.anim=a.duration=.56;a.action='jump';a.cd=.36;}return;}
  if(kind==='grab'){
   if(held?.a===a){release(true);a.cd=.55;return;}
-  a.action='grab';a.anim=a.duration=.34;a.cd=.36;
-  if(!held&&dist<1.65&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);a.grabWindow=.42;}
+  a.action='grab';a.anim=a.duration=.60;a.cd=.56;
+  if(!held&&dist<1.65&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);a.grabWindow=.57;}
   return;
  }
  if(held?.a===a)release(false);
  const kick=kind==='kick';
  if(dist<2.5&&Math.abs(d.y)<1.3)a.facing=Math.atan2(d.x,d.z);
- a.action=kind;a.anim=a.duration=kick?.58:.36;a.cd=kick?.72:.43;
- a.pending={kind,at:kick?.13:.08,life:kick?.40:.30,heading:a.facing};
- if(kick&&p.y<1.04){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.liftLock=.30;launchRig(a,V(v.x*.4+f.x*3.4,2.8,v.z*.4+f.z*3.4),V());a.recoil=.23;}
+ a.action=kind;if(!kick)a.strikeSide=1-a.strikeSide;
+ a.anim=a.duration=kick?.66:.44;a.cd=kick?.69:.45;
+ a.pending={kind,at:kick?.17:.11,life:kick?.52:.36,heading:a.facing,side:a.strikeSide};
+ if(kick&&p.y<1.19&&a.liftLock<=0){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.liftLock=.30;launchRig(a,V(v.x*.4+f.x*3.4,2.8,v.z*.4+f.z*3.4),V());a.recoil=.23;}
 }
 function resolveAttack(a,hit){
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z),kick=hit.kind==='kick';
  const forward=V(Math.sin(hit.heading),0,Math.cos(hit.heading)),direction=flatDir(a,b);
- if(dist>2.10||Math.abs(d.y)>1.35||forward.dot(direction)<-.15||!strikingContact(world,a,b,hit.kind))return false;
+ if(dist>2.10||Math.abs(d.y)>1.35||forward.dot(direction)<-.15||!strikingContact(world,a,b,hit.kind,hit.side))return false;
  if(held?.a===b)release(false);
  b.pending=null;b.buffer=null;b.hp=Math.max(0,b.hp-(kick?18:11));b.hitFlash=.22;b.recoil=kick?.48:.29;
- const force=kick?8.0:4.2;
- b.rb.applyImpulse({x:direction.x*force,y:kick?3.6:1.15,z:direction.z*force},true);
- if(kick||b.hp<=0){b.stun=b.hp<=0?2.4:1.05;b.rb.setAngvel({x:direction.z*5.2,y:1.2,z:-direction.x*5.2},true);}
+ const force=kick?4.5:2.5;
+ const bv=b.rb.linvel();launchRig(b,V(direction.x*force+bv.x*.2,kick?2.1:.65,direction.z*force+bv.z*.2),kick?V(direction.z*3.2,.8,-direction.x*3.2):V());
+ if(kick||b.hp<=0){b.stun=b.hp<=0?2.4:1.05;b.liftLock=.35;}
  if(b.hp<=0)b.hp=45;
  fx(q);shake=kick?.14:.065;tell(kick?'飛踢命中！':'砰！');return true;
 }
@@ -130,17 +131,17 @@ function drive(p,x,z,dt){
  const q=pos(p);if(q.y<-.35||Math.hypot(q.x,q.z)>radius+.28)return;
  if(old>0){p.grabWindow=0;p.recoil=Math.max(p.recoil,.25);}
  if(p.recoil>0)return;
- const len=Math.hypot(x,z);if(len>.08){x/=Math.max(1,len);z/=Math.max(1,len);if(!p.pending)p.facing=angle(p.facing,Math.atan2(x,z),16,dt);}
+ const len=Math.hypot(x,z);if(len>.08){x/=Math.max(1,len);z/=Math.max(1,len);if(!p.pending&&p.grabWindow<=0)p.facing=angle(p.facing,Math.atan2(x,z),16,dt);}
  const v=p.rb.linvel(),speed=held?.a===p?2.0:p.pending?2.8:4.1,blend=1-Math.exp(-(len>.08?13:10)*dt);
  p.rb.setLinvel({x:v.x+(x*speed-v.x)*blend,y:v.y,z:v.z+(z*speed-v.z)*blend},true);
 }
 function bot(dt){
  const p=players[1],a=players[0],q=pos(p),t=pos(a),d=t.clone().sub(q),dist=Math.hypot(d.x,d.z);let x=0,z=0;
- if(dist>.92){x=d.x/dist;z=d.z/dist;}
+ if(dist>1.13){x=d.x/dist;z=d.z/dist;}else if(dist<.78&&dist>.01){x=-d.x/dist*.35;z=-d.z/dist*.35;}
  if(Math.hypot(q.x,q.z)>4.25){x=-q.x/Math.hypot(q.x,q.z);z=-q.z/Math.hypot(q.x,q.z);}
  drive(p,x,z,dt);
  if(held?.a===p){if(held.life<1.5)attack(p,'grab');return;}
- if(p.stun>0||now<botNext)return;botNext=now+.85+Math.random()*.70;
+ if(p.stun>0||now<botNext)return;botNext=now+1.1+Math.random()*.70;
  if(dist<1.65){p.facing=Math.atan2(d.x,d.z);attack(p,Math.random()<.10?'grab':Math.random()<.32?'kick':'punch');}
 }
 function roundEnd(winner,reason){if(phase!=='playing')return;phase='ended';release();scores[winner]++;$('score').textContent=scores.join(' : ');$('title').innerHTML=winner===0?'你贏啦！':'熊貓獲勝！';$('desc').textContent=reason;start.textContent='再打一場';overlay.hidden=false;controls.hidden=true;}
@@ -181,21 +182,29 @@ function visual(dt){
  const target=V(focus.x,focus.y+cameraDistance*.53,focus.z+cameraDistance*.88);
  shake=Math.max(0,shake-dt);if(shake)target.x+=(Math.random()-.5)*shake*1.0;
  camera.position.lerp(target,1-Math.exp(-7*dt));camera.lookAt(focus.x,focus.y,focus.z);
- if(now>=uiAt){uiAt=now+.10;for(const p of players){$('hp'+p.id).style.width=p.hp+'%';$('state'+p.id).textContent=held?.b===p?'被抓住！':p.stun>0?'暈頭轉向':held?.a===p?'抓住對手':p.recoil>0&&pos(p).y<.76?'起身中':'正常';}
+ if(now>=uiAt){uiAt=now+.10;for(const p of players){$('hp'+p.id).style.width=p.hp+'%';$('state'+p.id).textContent=held?.b===p?'被抓住！':p.stun>0?'暈頭轉向':held?.a===p?'抓住對手':p.recoil>0&&pos(p).y<.76?'起身中':p.anim>0?({punch:'揮拳中',kick:'飛踢中',grab:'伸手抓取',throw:'投擲中',jump:'跳躍中'}[p.action]||'正常'):'正常';}
  $('clock').textContent=String(Math.floor(Math.ceil(remaining)/60)).padStart(2,'0')+':'+String(Math.ceil(remaining)%60).padStart(2,'0');}
  if(now>noticeUntil&&notice.textContent)notice.textContent='';
  renderer.render(scene,camera);
 }
 function frame(t){requestAnimationFrame(frame);const dt=Math.min(.05,(t-(last||t))/1000);last=t;now=t/1000;acc+=dt;while(acc>=step){sim(step);acc-=step;}visual(dt);}
 function reset(){
- release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.94,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.liftLock=p.grabWindow=0;p.prev.set(p.id?2:-2,.94,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.set(0,0,0);resetRig(p,p.id?2:-2,.94,0);}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
+ release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.94,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.liftLock=p.grabWindow=p.strikeSide=0;p.prev.set(p.id?2:-2,.94,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.set(0,0,0);resetRig(p,p.id?2:-2,.94,0);}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
 }
 let pointer=null;const stick=$('stick'),knob=$('knob');
 function joystick(e){const r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,m=Math.max(1,Math.hypot(x,y)/(r.width*.34));move.x=x/m/(r.width*.34);move.z=y/m/(r.width*.34);knob.style.transform='translate('+x/m+'px,'+y/m+'px)';}
 stick.addEventListener('pointerdown',e=>{if(pointer!==null)return;pointer=e.pointerId;stick.setPointerCapture(pointer);joystick(e);});stick.addEventListener('pointermove',e=>{if(pointer===e.pointerId)joystick(e);});function clearStick(e){if(e.pointerId!==pointer)return;pointer=null;move.x=move.z=0;knob.style.transform='';}for(const event of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(event,clearStick);
-document.querySelectorAll('[data-act]').forEach(b=>b.addEventListener('pointerdown',e=>{e.preventDefault();if(phase==='playing')actions.length<4&&actions.push(b.dataset.act);}));
+const actionButtons=[...document.querySelectorAll('[data-act]')];
+function queueAction(kind){if(phase!=='playing')return;actions.length=0;actions.push(kind);}
+for(const b of actionButtons){
+ let ptr=null;
+ const clear=e=>{if(e.pointerId===ptr){ptr=null;b.classList.remove('pressed');}};
+ b.addEventListener('pointerdown',e=>{e.preventDefault();if(ptr!==null)return;ptr=e.pointerId;b.setPointerCapture(ptr);b.classList.add('pressed');queueAction(b.dataset.act);});
+ for(const evt of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(evt,clear);
+ b.addEventListener('click',e=>{if(e.detail===0)queueAction(b.dataset.act);});
+}
 const keyActions={j:'punch',k:'kick',l:'grab',' ':'jump'};
-addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k in keyActions||['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault();keys.add(k);if(!e.repeat&&keyActions[k]&&phase==='playing')actions.push(keyActions[k]);if(k==='escape'&&phase==='playing')pause();});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k in keyActions||['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault();keys.add(k);if(!e.repeat&&keyActions[k])queueAction(keyActions[k]);if(k==='escape'&&phase==='playing')pause();});
 addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
 function pause(){if(phase!=='playing')return;phase='paused';keys.clear();move.x=move.z=0;knob.style.transform='';actions.length=0;$('title').textContent='暫停';$('desc').textContent='準備好了就繼續打！';start.textContent='繼續對戰';overlay.hidden=false;controls.hidden=true;}
 $('menu').onclick=pause;document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();});
