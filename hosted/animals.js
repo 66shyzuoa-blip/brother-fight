@@ -1,5 +1,6 @@
 import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import {makeRig,resetRig,captureRig,driveRig,renderRig,strikingContact,grabJoint,heading} from './animal-rig.js';
 
 const $=id=>document.getElementById(id), V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z), clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const overlay=$('overlay'),start=$('start'),controls=$('controls'),notice=$('notice');
@@ -10,15 +11,24 @@ const damp=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
 const angle=(a,b,k,dt)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*(1-Math.exp(-k*dt));
 let focus=V(0,1,0),cameraDistance=8.5,uiAt=0; const matCache=new Map();
 const palette={cream:0xffe2ad,dog:0xc77b37,dark:0x332d35,panda:0xeee8de,blue:0x238bd0,orange:0xef864c};
-const mat=(color,roughness=.82)=>new T.MeshStandardMaterial({color,roughness});
-const sharedMat=color=>{if(!matCache.has(color))matCache.set(color,mat(color));return matCache.get(color);};
+let furMap;
+function makeFurMap(){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');c.fillStyle='#888';c.fillRect(0,0,128,128);
+ let seed=173;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+ for(let i=0;i<7000;i++){const x=random()*128,y=random()*128,k=70+Math.floor(random()*115);c.strokeStyle='rgb('+k+','+k+','+k+')';c.lineWidth=.6;c.beginPath();c.moveTo(x,y);c.lineTo(x+(random()-.5)*2,y+1.5+random()*3);c.stroke();}
+ const t=new T.CanvasTexture(canvas);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(3,3);return t;
+}
+const mat=(color,roughness=.88)=>new T.MeshStandardMaterial({color,roughness});
+const furColors=new Set([0xffe2ad,0xc77b37,0x332d35,0xeee8de,0xfaf2e5,0xf8f1df]);
+function furMaterial(color){const m=mat(color);if(furMap&&furColors.has(color)){m.bumpMap=furMap;m.bumpScale=.025;}return m;}
+const sharedMat=color=>{if(!matCache.has(color))matCache.set(color,furMaterial(color));return matCache.get(color);};
 const sphere=new T.SphereGeometry(1,20,14), box=new T.BoxGeometry(1,1,1);
 function mesh(parent,geo,color,x,y,z,sx,sy,sz){const o=new T.Mesh(geo,sharedMat(color));o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
 function ell(parent,color,x,y,z,sx,sy,sz){return mesh(parent,sphere,color,x,y,z,sx,sy,sz);}
 function group(parent,x=0,y=0,z=0){const o=new T.Group();o.position.set(x,y,z);parent.add(o);return o;}
 function animal(id){
  const root=group(scene), yaw=group(root), coat=id?palette.panda:palette.dog, limb=id?palette.dark:palette.dog;
- const body=ell(yaw,coat,0,-.10,0,.54,.60,.46);body.material=mat(coat);
+ const body=ell(yaw,coat,0,-.10,0,.54,.60,.46);body.material=furMaterial(coat);
  ell(yaw,id?0xfaf2e5:palette.cream,0,-.12,.32,.41,.47,.19);
  const head=group(yaw,0,.48,.035);
  ell(head,coat,0,0,0,.53,.46,.46);
@@ -32,23 +42,27 @@ function animal(id){
  }
  ell(head,0x252126,0,-.085,.51,.10,.065,.06);
  ell(head,0x402b28,0,-.18,.474,.085,.032,.028);
- const arms=[],legs=[];
+ const arms=[],legs=[],forearms=[],shins=[];
  for(const s of [-1,1]){
-  const arm=group(yaw,s*.43,.14,0);ell(arm,limb,0,-.21,.015,.20,.32,.21);ell(arm,id?limb:palette.cream,0,-.40,.045,.21,.18,.22);arms.push(arm);
-  const leg=group(yaw,s*.25,-.48,.01);ell(leg,limb,0,-.13,.015,.20,.24,.21);ell(leg,id?limb:palette.cream,0,-.26,.115,.22,.13,.29);legs.push(leg);
+  const arm=group(yaw,s*.43,.14,0);ell(arm,limb,0,-.12,.015,.20,.23,.21);arms.push(arm);
+  const forearm=group(arm,0,-.25,0);ell(forearm,limb,0,-.075,.015,.195,.17,.20);ell(forearm,id?limb:palette.cream,0,-.15,.045,.205,.16,.22);forearms.push(forearm);
+  const leg=group(yaw,s*.25,-.48,.01);ell(leg,limb,0,-.09,.015,.205,.18,.21);legs.push(leg);
+  const shin=group(leg,0,-.20,0);ell(shin,id?limb:palette.cream,0,-.065,.115,.22,.13,.29);shins.push(shin);
+  const pad=id?0xa67d7f:0xe4a3a0;ell(forearm,pad,0,-.17,.245,.092,.068,.012);
+  for(let j=-1;j<=1;j++)ell(forearm,pad,j*.057,-.105,.24,.023,.030,.012);
  }
  const tail=ell(yaw,limb,0,-.22,-.38,id?.16:.17,id?.16:.24,.20);tail.rotation.x=-.6;
  const scarf=mesh(yaw,new T.TorusGeometry(.35,.065,10,32),id?palette.orange:palette.blue,0,.21,0,1,1,1);scarf.rotation.x=Math.PI/2;
  const tag=ell(yaw,id?0xffcf72:0xbaf4ff,0,.18,.37,.10,.10,.04);
  const shadow=new T.Mesh(new T.CircleGeometry(1,32),new T.MeshBasicMaterial({color:0x594530,transparent:true,opacity:.19,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.scale.set(.65,.46,1);scene.add(shadow);
  const stars=group(root,0,1.14,0);for(let i=0;i<3;i++){let a=i*Math.PI*2/3;const star=mesh(stars,new T.OctahedronGeometry(.10),0xffd447,Math.cos(a)*.4,0,Math.sin(a)*.4,1,1,1);star.rotation.z=.4;}stars.visible=false;
- return {root,yaw,head,arms,legs,body,tail,shadow,stars};
+ return {root,yaw,head,arms,legs,forearms,shins,body,tail,shadow,stars};
 }
 function setupScene(){
- scene=new T.Scene();scene.background=new T.Color(0x9ed7ed);scene.fog=new T.Fog(0x9ed7ed,22,58);
- renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;$('stage').append(renderer.domElement);
+ furMap=makeFurMap();scene=new T.Scene();scene.background=new T.Color(0x9ed7ed);scene.fog=new T.Fog(0x9ed7ed,22,58);
+ renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;$('stage').append(renderer.domElement);
  camera=new T.PerspectiveCamera(42,1,.1,100);camera.position.set(0,5.0,8.2);camera.lookAt(0,.9,0);
- scene.add(new T.HemisphereLight(0xfff5df,0x536e82,2.7));const sun=new T.DirectionalLight(0xffe7c2,3.0);sun.position.set(-7,12,6);sun.castShadow=false;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,near:.5,far:35});sun.shadow.bias=-.0003;scene.add(sun);
+ scene.add(new T.HemisphereLight(0xfff5df,0x536e82,1.9));const rim=new T.DirectionalLight(0xc5eaff,1.65);rim.position.set(4,5,-6);scene.add(rim);const sun=new T.DirectionalLight(0xffe7c2,3.0);sun.position.set(-7,12,6);sun.castShadow=false;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,near:.5,far:35});sun.shadow.bias=-.0003;scene.add(sun);
  mesh(scene,new T.PlaneGeometry(200,200),0x67b9d1,0,-3.6,0,1,1,1).rotation.x=-Math.PI/2;
  mesh(scene,new T.CylinderGeometry(radius,radius-.18,.44,64),0xd2a061,0,-.22,0,1,1,1);
  mesh(scene,new T.CylinderGeometry(radius-.09,radius-.09,.05,64),0xe8c38a,0,.006,0,1,1,1);
@@ -61,60 +75,60 @@ function setupScene(){
 }
 function resize(){if(!renderer)return;const w=innerWidth,h=innerHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.fov=w/h<1?55:44;camera.updateProjectionMatrix();}
 function createPhysics(){
- world=new RAPIER.World({x:0,y:-12,z:0});world.timestep=step;
+ world=new RAPIER.World({x:0,y:-12,z:0});world.timestep=step;world.numSolverIterations=10;
  world.createCollider(RAPIER.ColliderDesc.cylinder(.22,radius).setTranslation(0,-.22,0).setFriction(.9));
  players=[0,1].map(id=>{
   const x=id?2:-2;
-  const rb=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,.80,0).setLinearDamping(.3).setAngularDamping(2).setCcdEnabled(true));
-  world.createCollider(RAPIER.ColliderDesc.capsule(.30,.48).setMass(1.4).setFriction(.7).setRestitution(.1),rb);
-  return {id,rb,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing:id?-Math.PI/2:Math.PI/2,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.80,0),prevQ:new T.Quaternion(),renderPos:V(x,.8,0),renderQ:new T.Quaternion(),upright:1};
+  const facing=id?-Math.PI/2:Math.PI/2,q=heading(facing),groups=id?((4<<16)|3):((2<<16)|5);
+  const rb=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,.83,0).setRotation(q).setLinearDamping(.45).setAngularDamping(2.5).setCcdEnabled(true));
+  const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.30,.38).setMass(1.6).setFriction(.60).setRestitution(.08).setCollisionGroups(groups),rb);
+  const p={id,rb,collider,model:animal(id),hp:100,stun:0,cd:0,anim:0,duration:0,action:'',pending:null,buffer:null,facing,walk:0,gait:0,hitFlash:0,recoil:0,prev:V(x,.83,0),prevQ:q.clone(),renderPos:V(x,.83,0),renderQ:q.clone(),upright:1};makeRig(world,p,groups);return p;
  });
 }
 function pos(p){const q=p.rb.translation();return V(q.x,q.y,q.z);}
 function flatDir(a,b){const d=pos(b).sub(pos(a));d.y=0;return d.lengthSq()>.0001?d.normalize():V(Math.sin(a.facing),0,Math.cos(a.facing));}
 function tell(s){notice.textContent=s;noticeUntil=now+1.2;}
 function fx(p){for(let i=0;i<9;i++){const m=ell(scene,i%2?0xffe9a0:0xffffff,p.x,p.y,p.z,.085,.085,.085);particles.push({m,v:V((Math.random()-.5)*5,Math.random()*3+1,(Math.random()-.5)*5),life:.4});}}
-function release(throwIt=false){if(!held)return;const {a,b}=held;held=null;if(throwIt){const d=V(Math.sin(a.facing),0,Math.cos(a.facing));b.stun=1.8;b.recoil=.5;b.hp=Math.max(0,b.hp-12);b.rb.setLinvel({x:d.x*9,y:4.6,z:d.z*9},true);b.rb.setAngvel({x:d.z*7,y:2,z:-d.x*7},true);a.anim=a.duration=.45;a.action='throw';tell('飛出去啦！');shake=.18;fx(pos(b));}else{b.stun=Math.max(b.stun,.35);}}
+function release(throwIt=false){if(!held)return;const {a,b,joint}=held;held=null;if(joint)world.removeImpulseJoint(joint,true);if(throwIt){const d=V(Math.sin(a.facing),0,Math.cos(a.facing));b.stun=1.8;b.recoil=.5;b.hp=Math.max(0,b.hp-12);b.rb.setLinvel({x:d.x*9,y:4.6,z:d.z*9},true);b.rb.setAngvel({x:d.z*7,y:2,z:-d.x*7},true);a.anim=a.duration=.45;a.action='throw';tell('飛出去啦！');shake=.18;fx(pos(b));}else{b.stun=Math.max(b.stun,.35);}}
 function attack(a,kind){
  if(phase!=='playing'||a.stun>0||held?.b===a)return;
  if(a.cd>0){if(a.id===0&&a.cd<.25)a.buffer={kind,life:.28};return;}
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z);
- if(kind==='jump'){if(p.y<.92){const v=a.rb.linvel();a.rb.setLinvel({x:v.x,y:5.5,z:v.z},true);a.anim=a.duration=.54;a.action='jump';a.cd=.28;}return;}
+ if(kind==='jump'){if(p.y<1.04){const v=a.rb.linvel();a.rb.setLinvel({x:v.x,y:5.5,z:v.z},true);a.anim=a.duration=.54;a.action='jump';a.cd=.28;}return;}
  if(kind==='grab'){
   if(held?.a===a){release(true);a.cd=.55;return;}
   a.action='grab';a.anim=a.duration=.34;a.cd=.36;
-  if(!held&&dist<1.50&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);held={a,b,life:2.8};a.cd=.20;b.stun=Math.max(b.stun,.4);b.pending=null;tell('抓住了！再按一次投擲');}
+  if(!held&&dist<1.50&&Math.abs(d.y)<1.1){a.facing=Math.atan2(d.x,d.z);held={a,b,life:2.8,joint:grabJoint(world,a,b)};a.cd=.20;b.stun=Math.max(b.stun,.4);b.pending=null;tell('抓住了！再按一次投擲');}
   return;
  }
  if(held?.a===a)release(false);
  const kick=kind==='kick';
  if(dist<2.5&&Math.abs(d.y)<1.3)a.facing=Math.atan2(d.x,d.z);
  a.action=kind;a.anim=a.duration=kick?.58:.36;a.cd=kick?.72:.43;
- a.pending={kind,at:kick?.19:.12,heading:a.facing};
- if(kick&&p.y<.92){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.rb.setLinvel({x:v.x*.4+f.x*3.4,y:2.8,z:v.z*.4+f.z*3.4},true);a.recoil=.23;}
+ a.pending={kind,at:kick?.13:.08,life:kick?.40:.30,heading:a.facing};
+ if(kick&&p.y<1.04){const v=a.rb.linvel(),f=V(Math.sin(a.facing),0,Math.cos(a.facing));a.rb.setLinvel({x:v.x*.4+f.x*3.4,y:2.8,z:v.z*.4+f.z*3.4},true);a.recoil=.23;}
 }
 function resolveAttack(a,hit){
  const b=players[1-a.id],p=pos(a),q=pos(b),d=q.clone().sub(p),dist=Math.hypot(d.x,d.z),kick=hit.kind==='kick';
  const forward=V(Math.sin(hit.heading),0,Math.cos(hit.heading)),direction=flatDir(a,b);
- if(dist>(kick?1.90:1.52)||Math.abs(d.y)>1.25||forward.dot(direction)<.25)return;
+ if(dist>2.10||Math.abs(d.y)>1.35||forward.dot(direction)<-.15||!strikingContact(world,a,b,hit.kind))return false;
  if(held?.a===b)release(false);
  b.pending=null;b.buffer=null;b.hp=Math.max(0,b.hp-(kick?18:11));b.hitFlash=.22;b.recoil=kick?.48:.29;
- const force=kick?5.3:3.1,vel=b.rb.linvel();
- b.rb.setLinvel({x:direction.x*force+vel.x*.2,y:kick?2.2:.75,z:direction.z*force+vel.z*.2},true);
+ const force=kick?8.0:4.2;
+ b.rb.applyImpulse({x:direction.x*force,y:kick?3.6:1.15,z:direction.z*force},true);
  if(kick||b.hp<=0){b.stun=b.hp<=0?2.4:1.05;b.rb.setAngvel({x:direction.z*5.2,y:1.2,z:-direction.x*5.2},true);}
  if(b.hp<=0)b.hp=45;
- fx(q);shake=kick?.14:.065;tell(kick?'飛踢命中！':'砰！');
+ fx(q);shake=kick?.14:.065;tell(kick?'飛踢命中！':'砰！');return true;
 }
 function drive(p,x,z,dt){
  p.cd=Math.max(0,p.cd-dt);p.anim=Math.max(0,p.anim-dt);p.hitFlash=Math.max(0,p.hitFlash-dt);p.recoil=Math.max(0,p.recoil-dt);
- if(p.pending){p.pending.at-=dt;if(p.pending.at<=0){const hit=p.pending;p.pending=null;if(p.stun<=0)resolveAttack(p,hit);}}
+ if(p.pending){p.pending.at-=dt;p.pending.life-=dt;if(p.pending.life<=0||p.stun>0)p.pending=null;}
  if(p.buffer){p.buffer.life-=dt;if(p.buffer.life<=0)p.buffer=null;else if(p.cd<=0){const kind=p.buffer.kind;p.buffer=null;attack(p,kind);}}
  const old=p.stun;p.stun=Math.max(0,p.stun-dt);
  if(held?.b===p)return;
  if(p.stun>0)return;
  const q=pos(p);if(q.y<-.35||Math.hypot(q.x,q.z)>radius+.28)return;
- if(old>0){p.rb.setRotation({x:0,y:0,z:0,w:1},true);if(q.y<.78)p.rb.setTranslation({x:q.x,y:.80,z:q.z},true);}
- p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.rb.setAngvel({x:0,y:0,z:0},true);
+ if(old>0&&q.y<.65){p.rb.applyImpulse(V(0,2.1,0),true);}
  if(p.recoil>0)return;
  const len=Math.hypot(x,z);if(len>.08){x/=Math.max(1,len);z/=Math.max(1,len);if(!p.pending)p.facing=angle(p.facing,Math.atan2(x,z),16,dt);}
  const v=p.rb.linvel(),speed=held?.a===p?2.0:p.pending?2.8:4.1,blend=1-Math.exp(-(len>.08?13:10)*dt);
@@ -122,7 +136,7 @@ function drive(p,x,z,dt){
 }
 function bot(dt){
  const p=players[1],a=players[0],q=pos(p),t=pos(a),d=t.clone().sub(q),dist=Math.hypot(d.x,d.z);let x=0,z=0;
- if(dist>1.17){x=d.x/dist;z=d.z/dist;}
+ if(dist>.92){x=d.x/dist;z=d.z/dist;}
  if(Math.hypot(q.x,q.z)>4.25){x=-q.x/Math.hypot(q.x,q.z);z=-q.z/Math.hypot(q.x,q.z);}
  drive(p,x,z,dt);
  if(held?.a===p){if(held.life<1.5)attack(p,'grab');return;}
@@ -132,12 +146,14 @@ function bot(dt){
 function roundEnd(winner,reason){if(phase!=='playing')return;phase='ended';release();scores[winner]++;$('score').textContent=scores.join(' : ');$('title').innerHTML=winner===0?'你贏啦！':'熊貓獲勝！';$('desc').textContent=reason;start.textContent='再打一場';overlay.hidden=false;controls.hidden=true;}
 function sim(dt){
  if(phase!=='playing')return;
- for(const p of players){p.prev.copy(pos(p));const q=p.rb.rotation();p.prevQ.set(q.x,q.y,q.z,q.w);}
+ for(const p of players){p.prev.copy(pos(p));const q=p.rb.rotation();p.prevQ.set(q.x,q.y,q.z,q.w);captureRig(p);}
  remaining-=dt;if(remaining<=0){remaining=0;roundEnd(players[0].hp>=players[1].hp?0:1,'時間到！依剩餘體力判定。');return;}
  let x=move.x+Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft')),z=move.z+Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'));
  drive(players[0],x,z,dt);while(actions.length)attack(players[0],actions.shift());bot(dt);
- if(held){const {a,b}=held;held.life-=dt;const p=pos(a),q=pos(b),d=V(Math.sin(a.facing),0,Math.cos(a.facing));const target=p.clone().addScaledVector(d,1.08);target.y+=.46;const delta=target.sub(q);b.rb.setLinvel({x:clamp(delta.x*12,-8,8),y:clamp(delta.y*12,-8,8),z:clamp(delta.z*12,-8,8)},true);b.rb.setAngvel({x:0,y:0,z:0},true);if(held.life<=0||a.stun>0||p.y<0)release();}
+ if(held){held.life-=dt;if(held.life<=0||held.a.stun>0||pos(held.a).y<0)release();}
+ for(const p of players)driveRig(p,held,dt);
  world.step();
+ for(const p of players){if(p.pending&&p.pending.at<=0&&p.stun<=0&&resolveAttack(p,p.pending))p.pending=null;}
  for(const p of players)if(pos(p).y< -3){roundEnd(1-p.id,p.id===0?'你被丟出擂台了！':'熊貓掉出擂台！');break;}
 }
 function visual(dt){
@@ -148,28 +164,9 @@ function visual(dt){
   const targetQ=p.prevQ.clone().slerp(currentQ,interp);
   p.renderQ.slerp(targetQ,1-Math.exp(-(p.stun>0?30:17)*dt));
   root.position.copy(p.renderPos);root.quaternion.copy(p.renderQ);
-  yaw.rotation.y=angle(yaw.rotation.y,p.facing,16,dt);
-  const moving=p.stun<=0&&phase==='playing'&&p.renderPos.y<1.0;
-  p.gait=damp(p.gait,moving?Math.min(speed/3.7,1):0,12,dt);
-  p.walk+=dt*(4+speed*2.1)*p.gait;
-  const wave=Math.sin(p.walk)*p.gait, bounce=Math.abs(Math.cos(p.walk))*.07*p.gait;
-  yaw.position.y=damp(yaw.position.y,bounce,15,dt);
-  let ax=[wave*.69,-wave*.69],az=[-.20,.20],lx=[-wave*.72,wave*.72];
-  let lean=wave*.045,headTilt=wave*.075;
-  if(p.anim>0&&p.duration>0){
-   const t=clamp(1-p.anim/p.duration,0,1);
-   const stroke=t<.30?-.34*Math.sin(t/.30*Math.PI):Math.sin((t-.30)/.70*Math.PI);
-   if(p.action==='kick'){lx[1]=-1.85*stroke;ax[0]=-.55;ax[1]=.45;lean=-.24*stroke;}
-   else if(p.action==='jump'){lx=[.45,.45];ax=[-.65,-.65];}
-   else if(p.action==='grab'){ax=[-1.28*stroke,-1.28*stroke];}
-   else if(p.action==='throw'){ax=[-1.8*stroke,-1.8*stroke];}
-   else{ax[1]=-2.12*stroke;ax[0]=.34*stroke;lean=.22*stroke;}
-  }
-  if(held?.a===p){ax=[-1.3,-1.3];az=[-.28,.28];}
-  if(p.stun>0){az=[-.85,.85];lx=[.42,-.4];headTilt=.28;lean=.12;}
-  for(let i=0;i<2;i++){arms[i].rotation.x=damp(arms[i].rotation.x,ax[i],23,dt);arms[i].rotation.z=damp(arms[i].rotation.z,az[i],20,dt);legs[i].rotation.x=damp(legs[i].rotation.x,lx[i],23,dt);}
-  yaw.rotation.x=damp(yaw.rotation.x,lean,16,dt);
-  head.rotation.z=damp(head.rotation.z,headTilt,18,dt);tail.rotation.z=damp(tail.rotation.z,wave*.7,14,dt);
+  yaw.rotation.set(0,0,0);yaw.position.set(0,0,0);
+  renderRig(p,interp,dt);
+  tail.rotation.z=damp(tail.rotation.z,Math.sin(p.walk)*p.gait*.65,14,dt);
   shadow.position.set(p.renderPos.x,.078,p.renderPos.z);shadow.visible=Math.hypot(p.renderPos.x,p.renderPos.z)<radius-.30&&p.renderPos.y>-.15;shadow.material.opacity=.20/(1+Math.max(0,p.renderPos.y-.8)*1.4);
   stars.visible=p.stun>0&&p.renderPos.y>-.2;stars.rotation.y+=dt*4;
   p.model.body.material.emissive.setHex(p.hitFlash>0?0x88341c:0x000000);
@@ -190,7 +187,7 @@ function visual(dt){
 }
 function frame(t){requestAnimationFrame(frame);const dt=Math.min(.05,(t-(last||t))/1000);last=t;now=t/1000;acc+=dt;while(acc>=step){sim(step);acc-=step;}visual(dt);}
 function reset(){
- release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.8,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.prev.set(p.id?2:-2,.8,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.y=p.facing;}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
+ release();for(const p of players){p.rb.setTranslation({x:p.id?2:-2,y:.8,z:0},true);p.rb.setLinvel({x:0,y:0,z:0},true);p.rb.setAngvel({x:0,y:0,z:0},true);p.rb.setRotation({x:0,y:0,z:0,w:1},true);p.hp=100;p.stun=p.cd=p.anim=p.hitFlash=p.recoil=p.gait=0;p.pending=p.buffer=null;p.prev.set(p.id?2:-2,.8,0);p.prevQ.identity();p.renderPos.copy(p.prev);p.renderQ.identity();p.facing=p.id?-Math.PI/2:Math.PI/2;p.model.yaw.rotation.set(0,0,0);resetRig(p,p.id?2:-2,.83,0);}remaining=90;botNext=now+1.5;actions.length=0;keys.clear();move.x=move.z=0;$('knob').style.transform='';phase='playing';overlay.hidden=true;controls.hidden=false;tell('開打！');
 }
 let pointer=null;const stick=$('stick'),knob=$('knob');
 function joystick(e){const r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,m=Math.max(1,Math.hypot(x,y)/(r.width*.34));move.x=x/m/(r.width*.34);move.z=y/m/(r.width*.34);knob.style.transform='translate('+x/m+'px,'+y/m+'px)';}
